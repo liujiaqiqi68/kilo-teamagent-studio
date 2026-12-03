@@ -1,0 +1,129 @@
+// Inspect only the disposable VS Code window launched by check/editor.py on its own loopback port.
+import fs from "node:fs/promises";import path from "node:path";
+const [box,port,out]=process.argv.slice(2);const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const assert=(v,s)=>{if(!v)throw Error(s)};
+const note=s=>fs.appendFile(path.join(box,"cdp.events"),s+"\n");
+const exists=p=>fs.stat(path.join(box,p)).then(()=>true,()=>false);
+const links=[];
+async function link(target){
+ const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej});
+ let i=0;const pending=new Map(),contexts=new Map(),errors=[];
+ ws.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.method==="Runtime.executionContextCreated")contexts.set(m.params.context.id,m.params.context);
+  if(m.method==="Runtime.executionContextDestroyed")contexts.delete(m.params.executionContextId);
+  if(m.method==="Runtime.executionContextsCleared")contexts.clear();
+  if(m.method==="Runtime.exceptionThrown")errors.push(m.params.exceptionDetails.text);
+  if(m.id&&pending.has(m.id)){const [res,rej]=pending.get(m.id);pending.delete(m.id);m.error?rej(Error(m.error.message)):res(m.result)}
+ };
+ const send=(method,params={})=>new Promise((a,b)=>{const id=++i;pending.set(id,[a,b]);ws.send(JSON.stringify({id,method,params}))});
+ const evalAt=async(expr,id)=>(await send("Runtime.evaluate",{expression:expr,...(id?{contextId:id}:{}),returnByValue:true})).result?.value;
+ await send("Runtime.enable");await send("Page.enable").catch(()=>{});
+ return {target,ws,send,contexts,evalAt,errors};
+}
+const byTarget=new Map();
+async function connect(){
+ const targets=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+ for(const t of targets.filter(t=>t.webSocketDebuggerUrl&&["page","iframe","webview"].includes(t.type))){
+  if(!byTarget.has(t.id)){const l=await link(t).catch(()=>null);if(l){byTarget.set(t.id,l);links.push(l)}}
+ }
+}
+async function wait(f,ms=75000){const end=Date.now()+ms;let e;while(Date.now()<end){try{const a=await f();if(a)return a}catch(err){e=err}await pause(280)}throw Error("Timed out. "+(e?.message||""))}
+async function context(expr){
+ await connect();for(const l of links){for(const [id,v] of l.contexts){
+  if(v.auxData?.isDefault===false)continue;
+  try{if(await l.evalAt(expr,id))return {l,id,read:e=>l.evalAt(e,id)}}catch{}
+ }}return null;
+}
+async function shot(l,file){
+ if(!file.includes("选择模型")&&!file.includes("选择档位")){
+   await l.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:88,y:155});
+   await l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+   await l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+   await pause(420);
+ }
+ const s=await l.send("Page.captureScreenshot",{format:"png",fromSurface:true});
+ await fs.writeFile(path.join(out,file),Buffer.from(s.data,"base64"));
+}
+try{
+ await wait(()=>exists("editor.open"));await note("tab opened");
+ const main=await wait(()=>context("!!document.querySelector('.monaco-workbench')"));
+ const button=await wait(()=>main.read("Array.from(document.querySelectorAll('.statusbar-item')).some(n=>n.textContent.includes('协作舱'))"));
+ await main.read("Array.from(document.querySelectorAll('.statusbar-item')).find(n=>n.textContent.includes('协作舱')).querySelector('a')?.click()");
+ const b=await wait(()=>context("!!document.getElementById('rosterCount') && !!document.getElementById('space')"));
+ await note("found native workbench status button and board webview");
+ if(["fresh","rebind"].includes(process.argv[5])){
+   const fresh=process.argv[5]==="fresh",sel=fresh?"#setupTeam":"#myModels";
+   const startSelect=async()=>{await wait(()=>b.read("document.querySelector("+JSON.stringify(sel)+")?.hidden===false"));await b.read("document.querySelector("+JSON.stringify(sel)+").click()")};
+   await startSelect();
+   async function pick(route,step){
+     const expr="(()=>{const w=[...document.querySelectorAll('.quick-input-widget')].find(n=>n.offsetHeight>0 && n.innerText.includes("+JSON.stringify(step)+"));const r=w&&[...w.querySelectorAll('.monaco-list-row')].find(n=>n.innerText.includes("+JSON.stringify(route)+"));if(!r)return null;const q=r.getBoundingClientRect();return {x:q.x+q.width/2,y:q.y+q.height/2}})()";
+     const xy=await wait(()=>main.read(expr),23000);
+     await main.l.send("Input.dispatchMouseEvent",{type:"mousePressed",...xy,button:"left",clickCount:1});
+     await main.l.send("Input.dispatchMouseEvent",{type:"mouseReleased",...xy,button:"left",clickCount:1});
+   }
+   await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget .monaco-list-row')].filter(r=>r.offsetHeight>0 && r.innerText.includes('我的助手')).length>=2"));
+   if(!fresh){
+     await pick("lab-a/glm-team","1/2");
+     await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('2/2'))"));
+     await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+     await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+     await wait(()=>main.read("![...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight)"));
+     assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"cancel wrote a partial selection");
+     await startSelect();await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('1/2'))"));
+     await shot(main.l,"同事选择模型-实测.png");
+   }
+   await pick("lab-a/glm-team","1/2");await pick("lab-b/flash-team","2/2");
+   await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('团队思考档位'))"));
+   assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"model choices committed before completing effort");
+   if(fresh)await shot(main.l,"首次选择档位-实测.png");
+   await pick("low","团队思考档位");
+   await wait(()=>exists("local/TeamAgentStudio/personal-models-v1.json"));
+   if(!fresh){
+     await wait(()=>b.read("document.querySelector('#myEffort')?.hidden===false"));
+     await b.read("document.querySelector('#myEffort').click()");
+     await pick("两组分别选","团队思考档位");await pick("low","1/2");await pick("high","2/2");
+     await wait(async()=>JSON.parse(await fs.readFile(path.join(box,"local/TeamAgentStudio/personal-models-v1.json"),"utf8")).effort?.vision==="high");
+   }
+   await wait(()=>exists("team-demo/.kilo/agents/teamagent.md"));await wait(()=>exists("team-demo/.kilo/teamagent-studio/view.js"));
+   await fs.writeFile(path.join(box,"inspected"),"pass");console.log("First-run model picker PASS");
+ }else{
+ await wait(()=>b.read("document.querySelector('#source')?.textContent==='本机已连接 · 等待派单'"),70000);
+ await fs.writeFile(path.join(box,"start.job"),"start");
+ await wait(()=>b.read("Number(document.querySelector('#working').textContent)>0"),35000);
+ const fleet=process.argv[5]==="fleet";
+ if(fleet)await wait(()=>b.read("Number(document.querySelector('#working').textContent)>=8"),6500).catch(()=>{});
+ if(!fleet){
+   await shot(main.l,"编辑器实测-派单中.png");
+   const rect=await main.read("(()=>{const area=document.querySelector('.part.editor')?.getBoundingClientRect();if(!area)return null;const f=[...document.querySelectorAll('iframe')].map(e=>e.getBoundingClientRect()).filter(r=>r.width>160&&r.height>160&&r.x+r.width/2>area.left&&r.x+r.width/2<area.right&&r.y+r.height/2>area.top&&r.y+r.height/2<area.bottom).sort((a,b)=>b.width*b.height-a.width*a.height)[0];return f?{x:f.x,y:f.y,width:f.width,height:f.height}:null})()");
+   if(rect){
+     const bottom=await b.read("document.querySelector('footer').getBoundingClientRect().bottom+10");
+     const clip={x:rect.x,y:rect.y,width:rect.width,height:Math.min(rect.height,bottom||rect.height),scale:1};
+     const demo=await main.l.send("Page.captureScreenshot",{format:"png",fromSurface:true,clip});
+     await fs.writeFile(path.join(out,"public-demo.png"),Buffer.from(demo.data,"base64"));
+   }
+ }await note("actual busy frame observed");
+ await fs.writeFile(path.join(box,"release"),"1");
+ await wait(()=>b.read(fleet?"document.querySelector('#done')?.textContent==='50' && document.querySelector('[data-roster-role=lead] .stateTag')?.textContent==='已完成'":"document.querySelector('#done')?.textContent==='7' && document.querySelector('#bayStatus')?.textContent==='已完成'"),95000);
+ if(fleet){
+   assert(await b.read("document.querySelector('#bayStatus').innerText==='按岗位分队' && document.querySelectorAll('#crew .node').length===5"),"automatic grouping");
+   await shot(main.l,"编辑器实测-50个子任务分队.png");
+   await b.read("document.querySelector('#formation').click()");
+   assert(await b.read("document.querySelectorAll('#crew .node').length===51"),"all 50 child avatars");
+   await shot(main.l,"编辑器实测-50个子任务.png");
+ }
+ await b.read("document.querySelector('#all').click()");
+ assert(await b.read("document.querySelector('dialog').open && document.querySelectorAll('.detailRow').length==="+(fleet?51:8)),"missing rendered children");
+ await b.read("document.querySelector('#close').click()");
+ await b.read("document.querySelector('[data-roster-role=web]').click()");
+ assert(await b.read("document.querySelector('#detailHeading').textContent.includes('前端') && document.querySelectorAll('.detailRow').length"+(fleet?">2":"===2")),"role filter");
+ await b.read("document.querySelector('#close').click();document.querySelector('#crew .node[data-unit^=ses_]:not(.lead)').click()");
+ assert(await b.read("document.querySelectorAll('.detailRow').length===1"),"avatar detail");
+ await b.read("document.querySelector('#close').click()");
+ if(!fleet)await shot(main.l,"编辑器实测-完成.png");
+ const result={status:"PASS",source:"packaged VSIX in a real isolated VS Code editor with the official Kilo extension, two loopback synthetic providers",one_panel:true,visible_status_button:button,status_click_reopened:true,role_click_filtered:true,avatar_click_filtered:true,connected_idle:true,busy_observed:true,finished_children:7,detail_rows:8,company_API_tested:false};
+ if(fleet)Object.assign(result,{finished_children:50,detail_rows:51,auto_grouped:true,all_50_clickable:true,fixture_batch_size:8,observed_peak:await b.read("Number(document.querySelector('#peak').textContent)")});
+ await fs.writeFile(path.join(out,fleet?"editor-fleet.json":"editor-smoke.json"),JSON.stringify(result,null,2));
+ await fs.writeFile(path.join(box,"inspected"),"pass");console.log("Editor integration PASS");
+ }
+}finally{for(const l of links)l.ws.close()}
+

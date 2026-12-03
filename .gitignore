@@ -1,0 +1,6 @@
+/dist/
+/evidence/
+/extension/board.html
+__pycache__/
+*.py[cod]
+

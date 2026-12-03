@@ -1,0 +1,8 @@
+* text=auto eol=lf
+# Installed project plugins and starter templates use byte-level conflict checks.
+extension/bridge.js -text
+extension/personal.cjs -text
+extension/effort.cjs -text
+extension/starter/*.md -text
+*.png binary
+

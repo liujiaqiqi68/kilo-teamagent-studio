@@ -1,0 +1,43 @@
+"use strict";
+const {strict:assert}=require("node:assert"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),http=require("node:http");
+const host=require("../extension/host.cjs"),team=require("../extension/team.cjs");
+(async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),"studio-host-regression-")),root=path.join(dir,"有空格 的项目");
+ const ext=path.resolve(__dirname,"../extension"),bridge=path.join(ext,"bridge.js");await fs.mkdir(root);
+ process.env.XDG_CONFIG_HOME=path.join(dir,"isolated-config");process.env.LOCALAPPDATA=path.join(dir,"appdata");
+ const schema="https://app.kilo.ai/config.json",spec="./.kilo/teamagent-studio/view.js";
+ assert.equal(await host.prepareBridge(root,bridge),"no-team");assert.deepEqual(await fs.readdir(root),[]);
+ const orig='{\n// local // comment\n"provider":{"text":{"models":{"main":{}}},"visual":{"models":{"pic":{}}}},\n"model":"text/main",\n}';
+ await fs.writeFile(path.join(root,"kilo.json"),orig);
+ assert.deepEqual(await team.routesFor(root),["text/main","visual/pic"]);
+ assert.equal(await team.createTeam(root,path.join(ext,"starter"),"text/main","visual/pic"),"added");
+ assert.equal(await team.createTeam(root,path.join(ext,"starter"),"other/route","visual/pic"),"conflict");
+ const rd=n=>fs.readFile(path.join(root,n),"utf8");
+ assert((await rd(".kilo/agents/teamagent-web.md")).includes('model: "visual/pic"'));
+ assert.equal(await host.prepareBridge(root,bridge),"added");
+ const formatted='// Custom comments\n'+JSON.stringify({$schema:schema,plugin:[spec,"./.kilo/teamagent-studio/personal.cjs","./.kilo/teamagent-studio/effort.cjs"]},null,4).replace(/(\s*)]/,',$1]');
+ await fs.writeFile(path.join(root,"kilo.jsonc"),formatted);
+ assert.equal(await host.prepareBridge(root,bridge),"installed");
+ assert.equal(await rd("kilo.json"),orig);assert.equal(await rd("kilo.jsonc"),formatted);
+ assert.equal(await fs.stat(path.join(root,"opencode.json")).catch(()=>null),null);
+ // If every registration name is occupied, never replace a user file. Recognize a manually merged JSONC registration.
+ const crowded=path.join(dir,"full");await fs.mkdir(crowded);
+ await team.createTeam(crowded,path.join(ext,"starter"),"text/main","visual/pic");
+ for(const n of ["kilo.jsonc","kilo.json","opencode.jsonc","opencode.json"])await fs.writeFile(path.join(crowded,n),'{"custom":true}');
+ assert.equal(await host.prepareBridge(crowded,bridge),"config-full");
+ assert.equal(await fs.readFile(path.join(crowded,"kilo.jsonc"),"utf8"),'{"custom":true}');
+ await fs.writeFile(path.join(crowded,"opencode.jsonc"),formatted);
+ assert.equal(await host.prepareBridge(crowded,bridge),"installed");
+ const target=path.join(crowded,".kilo/teamagent-studio/view.js");await fs.writeFile(target,"// user-maintained");
+ assert.equal(await host.prepareBridge(crowded,bridge),"conflict");
+ assert.equal(await fs.readFile(target,"utf8"),"// user-maintained");
+ const feed=await host.openFeed(root,{onState(){},onWaiting(){}});const panels=path.join(process.env.LOCALAPPDATA,"TeamAgentStudio/panels-v1");
+ const [d]=await fs.readdir(panels),[file]=await fs.readdir(path.join(panels,d));
+ const lease=JSON.parse(await fs.readFile(path.join(panels,d,file),"utf8"));
+ const status=await new Promise((r,j)=>{const q=http.request({hostname:"127.0.0.1",port:lease.port,path:"/teamagent/status",method:"POST"},s=>{s.resume();r(s.statusCode)});q.on("error",j);q.end("{}")});
+ assert.equal(status,404);await feed.close();assert.deepEqual(await fs.readdir(path.join(panels,d)),[]);
+ const result={status:"PASS",custom_model_names:true,existing_routes_preserved:true,duplicate_registration_prevented:true,comments_trailing_commas_supported:true,conflicting_files_preserved:true,anonymous_local_panel_post:404,close_cleans_lease:true};
+ await fs.mkdir(path.join(__dirname,"../evidence"),{recursive:true});
+ await fs.writeFile(path.join(__dirname,"../evidence/host-regression.json"),JSON.stringify(result,null,2));console.log("Host regression PASS");
+})().catch(e=>{console.error(e);process.exitCode=1});
+
