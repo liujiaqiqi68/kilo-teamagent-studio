@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs/promises"), native=require("node:fs"), path=require("node:path"),os=require("node:os"),http=require("node:http"),crypto=require("node:crypto");
+const fs=require("node:fs/promises"), path=require("node:path"),os=require("node:os"),http=require("node:http"),crypto=require("node:crypto");
 const {combine}=require("./panel-state.cjs");
 const protocol=3;
 const freshFor=14000;
@@ -9,119 +9,8 @@ const normalized=p=>process.platform==="win32"?path.resolve(p).toLowerCase():pat
 const hash=p=>crypto.createHash("sha256").update(normalized(p),"utf8").digest("hex").slice(0,32);
 async function realProject(p){return fs.realpath(p)}
 async function hasTeam(p){try{return(await fs.stat(path.join(p,".kilo","agents","teamagent.md"))).isFile()}catch{return false}}
-function parseConfig(raw){
-  // JSONC comments and trailing commas may be present in an existing Kilo config. Keep strings intact.
-  const text=raw.replace(/^\uFEFF/,"").replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,s=>s.startsWith('"')?s:" ")
-    .replace(/"(?:\\.|[^"\\])*"|,\s*(?=[}\]])/g,s=>s.startsWith('"')?s:"");
-  try{return JSON.parse(text)}catch{return null}
-}
-const configNames=["kilo.jsonc","kilo.json","opencode.jsonc","opencode.json"];
-async function statEntry(file){
-  try{return await fs.lstat(file)}catch(e){if(e.code==="ENOENT")return null;throw e}
-}
-async function directoryState(dir){
-  const st=await statEntry(dir);
-  if(!st)return "missing";
-  return st.isDirectory()&&!st.isSymbolicLink()&&normalized(await fs.realpath(dir))===normalized(dir)?"ready":"conflict";
-}
-async function ensureDirectory(dir){
-  try{await fs.mkdir(dir)}catch(e){if(e.code!=="EEXIST")throw e}
-  return (await directoryState(dir))==="ready";
-}
-async function managedState(file,bytes){
-  const st=await statEntry(file);
-  if(!st)return "missing";
-  if(st.isSymbolicLink()||!st.isFile()||st.size>bytes.length*2+3)return "conflict";
-  const current=await fs.readFile(file);
-  if(current.equals(bytes))return "ready";
-  // A shared checkout may add a UTF-8 BOM or use CRLF. Preserve those bytes in place.
-  const sourceText=b=>b.toString("utf8").replace(/^\uFEFF/,"").replace(/\r\n/g,"\n");
-  return sourceText(current)===sourceText(bytes)?"ready":"conflict";
-}
-async function publishNew(file,bytes){
-  // Publish a complete file and never replace an existing entry, even in another editor process.
-  const temp=path.join(path.dirname(file),".teamagent-"+crypto.randomUUID()+".tmp");
-  const stage=await fs.open(temp,"wx");
-  try{
-    try{await stage.writeFile(bytes)}finally{await stage.close()}
-    try{await fs.link(temp,file)}catch(e){
-      if(!["ENOTSUP","EOPNOTSUPP","EPERM","ENOSYS","EXDEV","EINVAL"].includes(e.code))throw e;
-      await fs.copyFile(temp,file,native.constants.COPYFILE_EXCL);
-    }
-    return true;
-  }catch(e){if(e.code==="EEXIST")return false;throw e}
-  finally{await fs.unlink(temp)}
-}
-function specFor(config,asset){
-  return "./"+path.relative(path.dirname(config),asset).split(path.sep).join("/");
-}
-async function registrationPlan(choices,pluginsDir,files){
-  const missing=new Set(files);
-  let free;
-  for(const config of choices){
-    const st=await statEntry(config);
-    if(!st){free??=config;continue}
-    if(st.isSymbolicLink()||!st.isFile())continue;
-    const plugins=parseConfig(await fs.readFile(config,"utf8"))?.plugin;
-    if(!Array.isArray(plugins))continue;
-    const specs=new Set(plugins.map(entry=>Array.isArray(entry)?entry[0]:entry));
-    for(const file of missing)if(specs.has(specFor(config,file.asset)))missing.delete(file);
-  }
-  if(!missing.size)return {missing};
-  const state=await directoryState(pluginsDir);
-  let conflict=state==="conflict";
-  if(state==="ready"){
-    for(const file of missing){
-      const existing=await managedState(file.forwarder,file.forwarderBytes);
-      if(existing==="ready")missing.delete(file);
-      if(existing==="conflict")conflict=true;
-    }
-  }
-  return {missing,free,conflict:!free&&conflict};
-}
-async function prepareBridge(project,source){
-  const root=await realProject(project);
-  if(!await hasTeam(root))return "no-team";
-  const kilo=path.join(root,".kilo"),assets=path.join(kilo,"teamagent-studio"),plugins=path.join(kilo,"plugins");
-  if(await directoryState(kilo)!=="ready"||await directoryState(assets)==="conflict")return "conflict";
-  const files=[];
-  for(const [name,src] of [["view-v3.js",source],["personal.cjs",path.join(path.dirname(source),"personal.cjs")],["effort.cjs",path.join(path.dirname(source),"effort.cjs")]]){
-    const asset=path.join(assets,name),bytes=await fs.readFile(src),state=await managedState(asset,bytes);
-    if(state==="conflict")return "conflict";
-    const forwarder=path.join(plugins,"teamagent-studio-"+path.parse(name).name+".js");
-    const forwarderBytes=Buffer.from('export { default } from "../teamagent-studio/'+name+'";\n');
-    files.push({asset,bytes,state,forwarder,forwarderBytes});
-  }
-  const choices=[root,kilo].flatMap(dir=>configNames.map(name=>path.join(dir,name)));
-  let added=false;
-  for(let attempt=0;attempt<=choices.length;attempt++){
-    const {missing,free,conflict}=await registrationPlan(choices,plugins,files);
-    if(conflict)return "conflict";
-    const pending=files.filter(file=>file.state==="missing");
-    if(pending.length){
-      if(!await ensureDirectory(assets))return "conflict";
-      for(const file of pending){
-        if(await publishNew(file.asset,file.bytes))added=true;
-        else if(await managedState(file.asset,file.bytes)!=="ready")return "conflict";
-        file.state="ready";
-      }
-    }
-    if(!missing.size)return added?"added":"installed";
-    if(free){
-      const plugin=[...missing].map(file=>specFor(free,file.asset));
-      const config=JSON.stringify({$schema:"https://app.kilo.ai/config.json",plugin},null,2)+"\n";
-      if(await publishNew(free,config))return "added";
-      continue; // A competing installer claimed this config. Recheck all registrations before choosing another.
-    }
-    if(!await ensureDirectory(plugins))return "conflict";
-    for(const file of missing){
-      if(await publishNew(file.forwarder,file.forwarderBytes))added=true;
-      else if(await managedState(file.forwarder,file.forwarderBytes)!=="ready")return "conflict";
-    }
-    return added?"added":"installed";
-  }
-  return "config-full";
-}
+const {parseConfig}=require("./legacy-registration.cjs");
+const {prepareBridge}=require("./trusted-runtime.cjs");
 function safeKey(a,b){if(typeof a!=="string")return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y)}
 function isSnapshot(x){return x&&x.mode==="live"&&["offline","ready","waiting"].includes(x.connection)&&Number.isFinite(x.at)&&Array.isArray(x.children)&&(!x.root||typeof x.root.id==="string")&&(x.connection!=="ready"||!!x.root)}
 async function openFeed(project,{onState,onWaiting,selection=""}){

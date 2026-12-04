@@ -16,12 +16,12 @@ const work=async()=>{
    });
  };
  const shown=[];
- assert.deepEqual(await picked(catalog,["low"],shown),{lead:"low",vision:"low"});
+ assert.deepEqual(await picked(catalog,["low"],shown),{lead:"low",vision:"low",review:"low"});
  assert(shown[0].includes("low")&&!shown[0].includes("high")&&!shown[0].includes("deep")&&!shown[0].includes("max"));
- assert.deepEqual(await picked(catalog,["两组分别选","custom-fast","deep"]),{lead:"custom-fast",vision:"deep"});
- assert.deepEqual(await picked(catalog,["沿用岗位设置"]),{lead:null,vision:null});
- assert.deepEqual(await picked(catalog,["全队用模型默认"]),{lead:null,vision:null});
- assert.deepEqual(await picked(catalog,["两组分别选","custom-fast",null]),undefined);
+ assert.deepEqual(await picked(catalog,["三组分别选","custom-fast","deep","low"]),{lead:"custom-fast",vision:"deep",review:"low"});
+ assert.deepEqual(await picked(catalog,["沿用岗位设置"]),{lead:null,vision:null,review:null});
+ assert.deepEqual(await picked(catalog,["全队用模型默认"]),{lead:null,vision:null,review:null});
+ assert.deepEqual(await picked(catalog,["三组分别选","custom-fast",null]),undefined);
  assert.deepEqual(await readProfile(),base);
  const common={...base,effort:{lead:"low",vision:"deep"}};await saveProfile(common,base);
  await assert.rejects(saveProfile({...base,effort:{}},base),e=>e.code==="PROFILE_CHANGED");

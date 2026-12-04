@@ -95,16 +95,34 @@ try{
    }
    await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget .monaco-list-row')].filter(r=>r.offsetHeight>0 && r.innerText.includes('我的助手')).length>=2"));
    if(!fresh){
-     await pick("lab-a/text-demo","1/2");
-     await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('2/2'))"));
+     await pick("lab-a/text-demo","1/3");
+     await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('2/3'))"));
      await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
      await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
      await wait(()=>main.read("![...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight)"));
      assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"cancel wrote a partial selection");
-     await startSelect();await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('1/2'))"));
+     await startSelect();await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('1/3'))"));
      await shot(main.l,"同事选择模型-实测.png");
    }
-   await pick("lab-a/text-demo","1/2");await pick("lab-b/vision-demo","2/2");
+   const firstTwo=async()=>{await pick("lab-a/text-demo","1/3");await pick("lab-b/vision-demo","2/3")};
+   await firstTwo();
+   if(fresh){
+     await pick("为复核另选模型","3/3");
+     await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('选择独立复核模型')&&w.innerText.includes('lab-c/judge-demo'))"));
+     assert(!await main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('lab-a/text-demo'))"),"main appeared as independent reviewer");
+     await shot(main.l,"复核选择模型-独立候选.png");
+     await pick("lab-c/judge-demo","选择独立复核模型");
+   }else{
+     const dialog=()=>wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(e=>e.offsetHeight&&e.innerText.includes('再次确认复核使用主控模型')&&e.innerText.includes('取消，本次不修改'))"));
+     await pick("复核明确使用主控模型","3/3");await dialog();
+     await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+     await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+     await wait(()=>main.read("![...document.querySelectorAll('.quick-input-widget')].some(e=>e.offsetHeight)"));
+     assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"refusing consent wrote personal data");
+     await startSelect();await firstTwo();await pick("复核明确使用主控模型","3/3");await dialog();
+     await shot(main.l,"复核选择模型-同路由再次确认.png");
+     await pick("确认同模型复核","再次确认复核使用主控模型");
+   }
    await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('团队思考档位'))"));
    assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"model choices committed before completing effort");
    if(fresh)await shot(main.l,"首次选择档位-实测.png");
@@ -113,10 +131,10 @@ try{
    if(!fresh){
      await wait(()=>b.read("document.querySelector('#myEffort')?.hidden===false"));
      await b.read("document.querySelector('#myEffort').click()");
-     await pick("两组分别选","团队思考档位");await pick("low","1/2");await pick("high","2/2");
+     await pick("三组分别选","团队思考档位");await pick("low","1/3");await pick("high","2/3");await pick("high","3/3");
      await wait(async()=>JSON.parse(await fs.readFile(path.join(box,"local/TeamAgentStudio/personal-models-v1.json"),"utf8")).effort?.vision==="high");
    }
-   await wait(()=>exists("team-demo/.kilo/agents/teamagent.md"));await wait(()=>exists("team-demo/.kilo/teamagent-studio/view-v3.js"));
+   await wait(()=>exists("team-demo/.kilo/agents/teamagent.md"));await wait(()=>exists("config/kilo/teamagent-studio/entry.mjs"));
    await fs.writeFile(path.join(box,"inspected"),"pass");console.log("First-run model picker PASS");
  }else if(process.argv[5]==="desk"){
    await wait(()=>b.read("document.querySelector('#source')?.textContent==='本机已连接 · 等待派单'"),70000);
@@ -140,7 +158,7 @@ try{
    await b.read("document.querySelector('#handoff').click()");
    await wait(()=>exists("actual-handoff.md"),14000);
    const actual=await fs.readFile(path.join(box,"actual-handoff.md"),"utf8");
-   assert(actual.includes("归档 · 示例交接")&&actual.includes("已变更")&&actual.includes("review.csv")&&!actual.includes("示例站点")&&actual.includes("0 个子会话"),"mixed handoff");
+   assert(actual.includes("归档 · 示例交接")&&actual.includes("已变更")&&actual.includes("review.csv")&&!actual.includes("示例站点")&&actual.includes("实派 0 · 已结束 0 · 失败 0")&&actual.includes("未派单／单人完成"),"mixed handoff");
    await fs.writeFile(path.join(out,"编辑器导出的合成交接单.md"),actual);
    await fs.writeFile(path.join(box,"reopen-board"),"go");
    await wait(()=>exists("reopen-done"),15000);

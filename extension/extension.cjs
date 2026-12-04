@@ -3,15 +3,30 @@ const {version: studioVersion}=require("./package.json");
 const vscode=require("vscode"),path=require("node:path"),fs=require("node:fs/promises"),crypto=require("node:crypto");
 const {hasTeam,prepareBridge,openFeed}=require("./host.cjs");
 const {catalogFor,createTeam}=require("./team.cjs");
-const {routeOK,groupOf,SLOTS}=require("./personal.cjs");
+const {routeOK,groupOf,SLOTS,reviewRoute,effortFor}=require("./personal.cjs");
 const {saveProfile}=require("./effort.cjs");
 const {prepareUserProfile,readUserProfile}=require("./profile-encoding.cjs");
 const {chooseEffort,describe}=require("./effort-picker.cjs");
 const {sessionDesk}=require("./session-desk.cjs");
+const {upgradeTeamTemplates,readTeamModels}=require("./template-upgrade.cjs");
+const {unregisterProject}=require("./trusted-runtime.cjs");
+const disabledKey=root=>"teamagent.disabled."+crypto.createHash("sha256").update(path.resolve(root).toLowerCase()).digest("hex");
 const panels=new Map(),installing=new Map();let status;
 const guid=()=>crypto.randomBytes(18).toString("base64url");
 function prepare(root,base){
-  if(!installing.has(root))installing.set(root,prepareBridge(root,path.join(base,"bridge.js")).finally(()=>installing.delete(root)));
+  if(!installing.has(root)){
+    const pending=prepareBridge(root,path.join(base,"bridge.js")).then(async status=>{
+      if(status==="added"||status==="installed"){
+        try{
+          const rows=await upgradeTeamTemplates(root,path.join(base,"starter"));
+          const changed=rows.filter(r=>r.status==="updated").length,custom=rows.filter(r=>r.newComparison).length;
+          if(changed||custom)void vscode.window.showInformationMessage("团队模板已更新 "+changed+" 项。自定义文件旁新增 "+custom+" 份 .teamagent-new 对照稿。");
+        }catch{void vscode.window.showWarningMessage("岗位模板升级未完成。请检查项目岗位、命令和当前用户模板备份目录的写入权限，再打开协作舱。")}
+      }
+      return status;
+    });
+    installing.set(root,pending.finally(()=>installing.delete(root)));
+  }
   return installing.get(root);
 }
 const setupHints={
@@ -19,8 +34,9 @@ const setupHints={
   startup:["等 Kilo 接入","先打开 Kilo 侧栏。如果它已在运行，等当前任务结束后，点下面的按钮重载一次。"],
   "switch-wait":["正在切换会话","等待本机 Kilo 返回所选会话的最新进度。"],
   lost:["等待 Kilo 恢复","Kilo 的状态更新暂时中断，恢复后会自动继续显示。"],
-  conflict:["需要核对本项目插件","项目中已有同名或链接文件。请维护者核对 .kilo/teamagent-studio 下的 view-v3.js、personal.cjs、effort.cjs 及 .kilo/plugins 中同名的转发文件。"],
-  "config-full":["项目插件登记需要核对","请项目维护者检查 .kilo/plugins 的可写性和项目 Kilo 配置中的 plugin 列表。"],
+  conflict:["需要核对项目旧插件","检测到自定义或无法核实的 TeamAgent 项目注册。扩展已暂停接入。请项目维护者核对旧配置和 .kilo/plugins，再重新打开协作舱。"],
+  "runtime-conflict":["需要核对本机插件","用户级 TeamAgent 安装目录存在不同内容、链接或与工作区重叠。请核对 Kilo 用户配置的 plugin 项及 teamagent-studio 目录，恢复已安装 VSIX 的内容后再打开协作舱。"],
+  "config-full":["需要核对用户插件目录","请检查 Kilo 用户配置目录的写入权限。"],
   denied:["无法登记状态插件","当前项目或本机临时目录无法写入，请检查该项目的文件权限。"],
   trust:["等待工作区信任","请在 VS Code 中核对当前工作区的信任状态。"],
   missing:["这份项目还没有团队","点「配置团队」，从自己的 Kilo 选择模型和思考档位。下次打开就能直接派单。"],
@@ -57,17 +73,34 @@ async function chooseRoute(options,title,group,prior,showAll=false,lead=null){
   if(selected===showRest)return chooseRoute(options,title,group,prior,true,lead);
   if(selected.route)return selected.route;
   const raw=await vscode.window.showInputBox({title,prompt:"粘贴当前 Kilo 使用的提供商ID/模型ID。接口网址和密钥只在 Kilo 提供商里填写。",
-    placeHolder:"例如 office-ai/model-name",validateInput:v=>routeOK(v.trim())&&!Object.values(SLOTS).includes(v.trim())?null:"请填写本机有效的提供商ID/模型ID"});
+    placeHolder:"例如 office-ai/model-name",validateInput:v=>group==="review"&&v.trim()===lead?"该路由与主控相同，请返回选择「复核明确使用主控模型」并确认":routeOK(v.trim())&&!Object.values(SLOTS).includes(v.trim())?null:"请填写本机有效的提供商ID/模型ID"});
   return raw?.trim();
 }
 async function choosePair(root,old,available){
   const models=(available||await catalogFor(root)).slice();
-  for(const route of new Set([old?.lead,old?.vision].filter(Boolean))){
+  for(const route of new Set([old?.lead,old?.vision,old?.review].filter(Boolean))){
     if(!models.some(m=>m.route===route))models.push({route,name:route.slice(route.indexOf("/")+1),provider:route.split("/")[0],source:"上次个人选择 · 本次配置清单未列出",image:null});
   }
-  const lead=await chooseRoute(models,"1/2  我的主控、后端和复核模型","lead",old?.lead);if(!lead)return;
-  const vision=await chooseRoute(models,"2/2  我的前端和看图模型 · 下一步选档位","vision",old?.vision,false,lead);
-  if(vision)return {version:1,lead,vision};
+  const lead=await chooseRoute(models,"1/3  我的主控和后端模型","lead",old?.lead);if(!lead)return;
+  const vision=await chooseRoute(models,"2/3  我的前端和看图模型","vision",old?.vision,false,lead);if(!vision)return;
+  const pair={version:1,lead,vision},choices=[];
+  if(old?.review&&old.review!==lead)choices.push({label:"保留当前复核模型",description:old.review,route:old.review});
+  choices.push({label:vision===lead?"仅使用项目已有的独立复核模型":"自动选择独立复核模型",description:vision===lead?"项目也没有独立路由时停用复核，可在下一项选择其他模型":"优先项目独立复核路由，否则使用看图模型 "+vision,automatic:true},
+    {label:"为复核另选模型",description:"从本机 Kilo 选择第三个提供商或模型",pick:true},
+    {label:"复核明确使用主控模型",description:lead+" · 同模型独立复核",route:lead});
+  const review=await vscode.window.showQuickPick(choices,{title:"3/3  我的复核模型",placeHolder:"为验收岗位选择模型，再选择各组档位"});
+  if(!review)return;
+  if(!review.automatic){
+    pair.review=review.pick?await chooseRoute(models.filter(m=>m.route!==lead),"选择独立复核模型","review",old?.review,false,lead):review.route;
+    if(!pair.review)return;
+    if(pair.review===lead){
+      const confirm={label:"确认同模型复核",description:lead+" · 独立会话，共用同一模型"};
+      const accepted=await vscode.window.showQuickPick([{label:"取消，本次不修改"},confirm],{title:"再次确认复核使用主控模型",placeHolder:"结果将标记为同模型复核。确认后才可保存。"});
+      if(accepted!==confirm)return;
+      pair.reviewSameAsLead=true;
+    }
+  }
+  return pair;
 }
 function displayRoutes(snapshot,pair){
   if(!pair)return snapshot;
@@ -75,26 +108,37 @@ function displayRoutes(snapshot,pair){
   const agent={lead:"teamagent",api:"teamagent-api",review:"teamagent-review",web:"teamagent-web",vision:"teamagent-vision"};
   for(const [k,r] of Object.entries(original)){
     const group=groupOf(agent[k]||k.replace(/^role:/,""),r.model,original.lead?.model,original.vision?.model);
-    routes[k]=group?{...r,personal:pair[group],personalEffort:pair.effort&&Object.hasOwn(pair.effort,group)?describe(pair.effort[group]):undefined}:r;
+    const model=group==="review"?reviewRoute(pair,r.model,original.lead?.model,original.vision?.model):pair[group];
+    const effort=effortFor(group,pair,model);
+    routes[k]=group?{...r,personal:model,personalEffort:effort===undefined?undefined:describe(effort),...(group==="review"?{reviewSameModel:model===pair.lead,reviewDisabled:!model}:{})}:r;
   }
   return {...snapshot,routes};
 }
 async function openPanel(context,choose=""){
   const folder=await pick();if(!folder){if(!localFolders().length)vscode.window.showInformationMessage("请先在 VS Code 打开一个本机项目文件夹。");return}
   const root=folder.uri.fsPath;
+  if(context.workspaceState.get(disabledKey(root))){
+    const choice=await vscode.window.showInformationMessage("本项目已停用协作舱集成。","在本项目重新启用");
+    if(choice!=="在本项目重新启用"||!vscode.workspace.isTrusted||vscode.env.remoteName)return;
+    await context.workspaceState.update(disabledKey(root),undefined);
+  }
   if(panels.has(root)){const previous=panels.get(root);previous.panel.reveal(undefined,false);if(choose)await previous.editSettings?.(choose);return}
   const panel=vscode.window.createWebviewPanel("teamagentStudio.room",`协作舱 · v${studioVersion} · ${folder.name}`,vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[]});
   const entry={panel,feed:null,closed:false,last:null,pair:null,settingUp:false};panels.set(root,entry);
   const allowed=()=>vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32";
   const desk=sessionDesk(root,context.workspaceState,entry,allowed);
-  const sendPrefs=()=>{if(!entry.closed)void panel.webview.postMessage({type:"profile",available:allowed(),pair:entry.pair})};
+  const sendPrefs=()=>{
+    const pair=entry.pair,routes=entry.last?.snapshot?.routes;
+    const model=pair&&reviewRoute(pair,routes?.review?.model,routes?.lead?.model,routes?.vision?.model);
+    if(!entry.closed)void panel.webview.postMessage({type:"profile",available:allowed(),pair:pair?{...pair,reviewEffective:model,reviewSameRoute:model===pair.lead,reviewEffortEffective:effortFor("review",pair,model)}:null});
+  };
   entry.editSettings=kind=>changeSettings(kind);
   function deliver(msg){if(entry.closed)return;entry.last=msg;void panel.webview.postMessage(msg)}
   function hint(reason,reload=false){const [title,detail]=setupHints[reason]||setupHints["local-error"];deliver({type:"notice",reason,title,detail,reload,setup:reason==="missing"})}
   panel.onDidDispose(()=>{entry.closed=true;panels.delete(root);if(entry.feed)void entry.feed.close()});
   panel.webview.onDidReceiveMessage(msg=>{
     if(entry.closed||!msg||typeof msg!=="object")return;
-    if(["pin","files","handoff"].includes(msg.type)){
+    if(["pin","files","handoff","decision"].includes(msg.type)){
       void desk.action(msg).catch(()=>{if(!entry.closed)vscode.window.showErrorMessage("本次会话操作未完成。请核对项目路径与当前会话后重试。")});
       return;
     }
@@ -124,30 +168,34 @@ async function openPanel(context,choose=""){
       const available=await availableModels(root);
       if(entry.closed)return;
       const listed=new Set(available.map(m=>m.route));
-      const knownPair=build&&previous&&listed.has(previous.lead)&&listed.has(previous.vision);
+      const knownPair=build&&previous&&listed.has(previous.lead)&&listed.has(previous.vision)&&(!previous.review||listed.has(previous.review));
       const reusable=knownPair&&previous.effort!==undefined;
       const keepRoutes=knownPair||(kind==="effort"&&previous);
       const pair=keepRoutes?{...previous}:await choosePair(root,previous,available);
       if(!pair||entry.closed)return;
+      const projectModels=existing?await readTeamModels(root):{};
+      const reviewModel=reviewRoute(pair,projectModels.review,projectModels.lead,projectModels.vision);
       if(!reusable){
-        const chosen=await chooseEffort(available,pair,previous,build&&!existing,(items,options)=>vscode.window.showQuickPick(items,options));
+        const chosen=await chooseEffort(available,pair,previous,build&&!existing,(items,options)=>vscode.window.showQuickPick(items,options),reviewModel);
         if(!chosen||entry.closed)return;
         pair.effort=chosen;
       }
       if(build&&!existing){
-        const result=await createTeam(root,path.join(context.extensionPath,"starter"),SLOTS.lead,SLOTS.vision);
+        const result=await createTeam(root,path.join(context.extensionPath,"starter"),SLOTS.lead,SLOTS.vision,"max",SLOTS.review);
         if(result==="conflict"){deliver({type:"notice",title:"项目中已有不同的岗位定义",detail:"请项目维护者核对 .kilo/agents 和 .kilo/commands 里的 teamagent 文件。"});return}
       }
       if(JSON.stringify(previous)!==JSON.stringify(pair))await saveProfile(pair,previous);
       entry.pair=pair;sendPrefs();
       if(!entry.feed&&(build||existing))await connect();
       const conflicts=new Set();
-      for(const group of ["lead","vision"]){
-        const model=available.find(m=>m.route===pair[group]);
-        if(model?.taskOverride&&pair.effort&&Object.hasOwn(pair.effort,group)&&pair.effort[group]!==model.taskOverride)conflicts.add(model.route+" → "+model.taskOverride);
+      for(const group of ["lead","vision","review"]){
+        const route=group==="review"?reviewModel:pair[group],effort=effortFor(group,pair,route);
+        const model=available.find(m=>m.route===route);
+        if(model?.taskOverride&&effort!==undefined&&effort!==model.taskOverride)conflicts.add(model.route+" → "+model.taskOverride);
       }
       const notice=conflicts.size?"Kilo 已为这些模型另设子代理档位（"+[...conflicts].join("，")+"）。子代理可优先使用该覆盖值，请核对 Kilo 的子代理档位设置。":"";
-      const pending=vscode.window.showInformationMessage("已保存个人模型和档位。"+notice+"等正在执行的任务结束后重载窗口，再开 Teamagent 新会话。","重载窗口");
+      const reviewNotice=!reviewModel?"尚未配置独立复核模型，复核已停用。":reviewModel===pair.lead?"已确认复核与主控使用同一模型。":"";
+      const pending=vscode.window.showInformationMessage("已保存个人模型和档位。"+reviewNotice+notice+"等正在执行的任务结束后重载窗口，再开 Teamagent 新会话。","重载窗口");
       void pending.then(v=>{if(v==="重载窗口")void vscode.commands.executeCommand("workbench.action.reloadWindow")});
     }catch(e){if(!entry.closed)vscode.window.showErrorMessage(e.code==="PROFILE_CHANGED"?"另一窗口刚更新了个人选择，请重新打开设置核对最新值。":"本机模型或档位设置未能完成。请检查项目和当前 Windows 用户目录的写入权限。")}
     finally{entry.settingUp=false}
@@ -158,7 +206,7 @@ async function openPanel(context,choose=""){
     if(vscode.env.remoteName||process.platform!=="win32"){hint("remote");return}
     const setup=await prepare(root,context.extensionPath);
     if(entry.closed)return;
-    if(["conflict","config-full","no-team"].includes(setup)){hint(setup==="no-team"?"missing":setup);return}
+    if(["conflict","runtime-conflict","config-full","no-team"].includes(setup)){hint(setup==="no-team"?"missing":setup);return}
     hint("starting");
     const feed=await openFeed(root,{
       selection:desk.selection(),
@@ -173,7 +221,22 @@ function activate(context){
   status=vscode.window.createStatusBarItem("teamagentStudio.open",vscode.StatusBarAlignment.Left,110);
   status.text="$(organization) 协作舱";status.name="TeamAgent 协作舱";status.tooltip="打开本项目的 TeamAgent 协作舱";status.command="teamagentStudio.open";
   status.show();context.subscriptions.push(status,vscode.commands.registerCommand("teamagentStudio.open",()=>openPanel(context)),vscode.commands.registerCommand("teamagentStudio.models",()=>openPanel(context,"models")),vscode.commands.registerCommand("teamagentStudio.effort",()=>openPanel(context,"effort")));
-  const prepSingle=async()=>{const all=localFolders();if(vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32"&&all.length===1&&await hasTeam(all[0].uri.fsPath))await prepare(all[0].uri.fsPath,context.extensionPath)};
+  context.subscriptions.push(vscode.commands.registerCommand("teamagentStudio.disableProject",async()=>{
+    if(!vscode.workspace.isTrusted||vscode.env.remoteName)return;
+    const folder=await pick();if(!folder)return;
+    const root=folder.uri.fsPath;
+    if(await vscode.window.showWarningMessage("停止本项目的 TeamAgent 集成。当前运行的 Kilo 任务可先结束，再重载窗口。",{modal:true},"停用本项目")!=="停用本项目")return;
+    await context.workspaceState.update(disabledKey(root),true);
+    if(installing.has(root))await installing.get(root).catch(()=>{});
+    try {
+      await unregisterProject(root);
+      panels.get(root)?.panel.dispose();
+      void vscode.window.showInformationMessage("已撤销本项目登记。等当前任务结束后重载 VS Code。");
+    }catch{
+      void vscode.window.showErrorMessage("项目已停用自动登记，撤销旧入口未完成。请核对当前用户的 Kilo 配置。");
+    }
+  }));
+  const prepSingle=async()=>{const all=localFolders();if(vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32"&&all.length===1&&!context.workspaceState.get(disabledKey(all[0].uri.fsPath))&&await hasTeam(all[0].uri.fsPath))await prepare(all[0].uri.fsPath,context.extensionPath)};
   const prep=()=>{void prepSingle().catch(()=>{})};prep();
   context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(prep),vscode.workspace.onDidChangeWorkspaceFolders(prep));
 }

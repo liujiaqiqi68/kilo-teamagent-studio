@@ -1,8 +1,10 @@
 "use strict";
 const vscode = require("vscode");
 const path = require("node:path");
-const {createHash} = require("node:crypto");
-const {inside,fingerprint,verify,handoff,fileStates} = require("./handoff.cjs");
+const fs = require("node:fs/promises");
+const {COPYFILE_EXCL} = require("node:fs").constants;
+const {createHash,randomUUID} = require("node:crypto");
+const {inside,fingerprint,verify,handoff,fileStates,workflowFiles} = require("./handoff.cjs");
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const cleanKey = value => process.platform === "win32" ? value.toLowerCase() : value;
@@ -10,6 +12,30 @@ const valid = id => typeof id === "string" && /^ses_[\w-]{8,120}$/.test(id);
 function sameRecord(a,b){
   return a?.path === b?.path && a?.sha256 === b?.sha256 &&
     a?.bytes === b?.bytes && a?.registered === b?.registered;
+}
+function decisionFields(value){
+  if(!value || !["user","model"].includes(value.source))return null;
+  const note={source:value.source};
+  for(const [key,limit] of [["decision",500],["reason",1000],["evidence",1000],["next",1000]]){
+    if(typeof value[key]!=="string" || value[key].length>limit)return null;
+    note[key]=value[key].replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+/g," ").trim();
+    if(key!=="evidence"&&!note[key])return null;
+  }
+  return note;
+}
+async function writeNewMarkdown(destination,content,current){
+  const staging=path.join(path.dirname(destination),".teamagent-"+randomUUID()+".tmp");
+  const handle=await fs.open(staging,"wx",0o600);
+  try{
+    try{await handle.writeFile(content,"utf8")}finally{await handle.close()}
+    if(!current())return false;
+    try{await fs.link(staging,destination)}
+    catch(error){
+      if(!["ENOTSUP","EOPNOTSUPP","ENOSYS","EPERM"].includes(error.code))throw error;
+      await fs.copyFile(staging,destination,COPYFILE_EXCL);
+    }
+    return true;
+  }finally{await fs.unlink(staging)}
 }
 
 function sessionDesk(root,store,entry,trusted){
@@ -24,6 +50,15 @@ function sessionDesk(root,store,entry,trusted){
   const records = id => store.keys().filter(k => k.startsWith(prefix(id))).map(k => store.get(k))
     .filter(r => r && typeof r.path === "string" && /^[0-9a-f]{64}$/.test(r.sha256)).sort((a,b) => a.path.localeCompare(b.path));
   const count = id => records(id).length;
+  const notePrefix=id=>namespace+id+".decision.";
+  function notes(id){
+    const rows=[];
+    for(const key of store.keys().filter(k=>k.startsWith(notePrefix(id))).sort()){
+      const saved=store.get(key), fields=decisionFields(saved);
+      if(fields&&Number.isSafeInteger(saved.created)&&saved.created>0&&saved.created<=8640000000000000)rows.push({...fields,created:saved.created});
+    }
+    return rows.sort((a,b)=>a.created-b.created);
+  }
 
   function targetOf(s){
     return s?.connection === "ready" && s.watch === selected && valid(s.root?.id) &&
@@ -126,28 +161,69 @@ function sessionDesk(root,store,entry,trusted){
     report();
   }
 
-  async function draft(id,current){
+  async function saveDecision(id,raw,current){
+    const note=decisionFields(raw);
+    if(!note){void vscode.window.showWarningMessage("请填写决定、原因和下一步，并核对文字长度。");return false}
+    const human=note.source==="user", title=current()?.root.title||id;
+    const submit=human?"确认决定":"保存为待确认建议";
+    const message=human?"确认将这条决定登记到「"+title+"」？":"将这条模型建议登记到「"+title+"」，供用户复核？";
+    const detail=[note.decision,"原因："+note.reason,"依据："+(note.evidence||"尚未提供"),"下一步："+note.next].join("\n");
+    const accepted=await vscode.window.showInformationMessage(message,{modal:true,detail},submit);
+    if(accepted!==submit||!current())return false;
+    await store.update(notePrefix(id)+randomUUID(),{...note,created:Date.now()});
+    if(current())void vscode.window.showInformationMessage(human?"已登记用户决定，生成该会话的交接单时可查看。":"已登记为待确认的模型建议。");
+    return true;
+  }
+  async function exportCopy(id,current){
+    const time=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
+    const uri=await vscode.window.showSaveDialog({title:"将本次交接导出为新文件",saveLabel:"导出 Markdown",
+      defaultUri:vscode.Uri.file(path.join(root,"交接单-"+id.slice(-12)+"-"+time+".md")),filters:{Markdown:["md"]}});
+    if(!uri||!current())return;
+    if(uri.scheme!=="file"){void vscode.window.showWarningMessage("请选择本机 Markdown 的保存位置。");return}
+    return uri.fsPath;
+  }
+  async function draft(id,current,exportToFile){
+    const destination=exportToFile?await exportCopy(id,current):null;
+    if(exportToFile&&!destination)return;
     const baseline = records(id);
+    const recorded=notes(id);
+    const initial=current(), flowId=initial?.workflow?.id, receipts=workflowFiles(initial?.workflow);
     const findings = await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:"正在复核本会话交付文件"},
-      () => verify(root,baseline));
+      () => verify(root,[...baseline,...receipts]));
     function checked(){
       const snapshot = current();
       if(!snapshot)return null;
       const now = records(id);
-      if(now.length === baseline.length && now.every((r,i) => sameRecord(r,baseline[i])))return snapshot;
-      void vscode.window.showWarningMessage("文件登记在复核期间已更改。请重新生成该会话的交接单。");
-      return null;
+      if(now.length!==baseline.length||!now.every((r,i)=>sameRecord(r,baseline[i]))){
+        void vscode.window.showWarningMessage("文件登记在复核期间已更改。请重新生成该会话的交接单。");return null;
+      }
+      if(JSON.stringify(notes(id))!==JSON.stringify(recorded)||snapshot.workflow?.id!==flowId||
+        JSON.stringify(workflowFiles(snapshot.workflow))!==JSON.stringify(receipts)){
+        void vscode.window.showWarningMessage("决定或工作流证据在复核期间已更新。请重新生成该会话的交接单。");return null;
+      }
+      return snapshot;
     }
     const snapshot = checked();
     if(!snapshot)return;
-    const doc = await vscode.workspace.openTextDocument({language:"markdown",content:handoff(snapshot,findings)});
+    const content=handoff(snapshot,findings.slice(0,baseline.length),recorded,findings.slice(baseline.length));
+    if(destination){
+      try{if(!await writeNewMarkdown(destination,content,checked))return}
+      catch(error){
+        if(error.code!=="EEXIST")throw error;
+        if(current())void vscode.window.showWarningMessage("该文件名已存在。请用新的文件名导出，或打开交接草稿继续编辑。");
+        return;
+      }
+      if(current())void vscode.window.showInformationMessage("交接单已导出到 "+destination);
+      return;
+    }
+    const doc = await vscode.workspace.openTextDocument({language:"markdown",content});
     if(checked())await vscode.window.showTextDocument(doc,{viewColumn:vscode.ViewColumn.Active,preview:false});
   }
 
   async function action(msg){
     if(msg.type === "pin"){await pin(msg.id);return}
     const {type,id} = msg;
-    if(!valid(id) || !["files","handoff"].includes(type) || entry.closed || !trusted())return;
+    if(!valid(id) || !["files","handoff","decision"].includes(type) || entry.closed || !trusted())return;
     const snapshot = active(id);
     if(!snapshot){
       void vscode.window.showInformationMessage("所选会话的实时状态已变化，请等待连接后重试。");
@@ -156,7 +232,7 @@ function sessionDesk(root,store,entry,trusted){
     if(observedTarget === undefined)observe(snapshot);
     const key = type+"."+id;
     if(pending.has(key)){
-      const task = type === "handoff" ? "生成交接单" : "处理交付文件";
+      const task = {handoff:"生成交接单",files:"处理交付文件",decision:"登记决定"}[type];
       void vscode.window.showInformationMessage("「"+(snapshot.root.title || id)+"」正在"+task+"。");
       return;
     }
@@ -167,7 +243,11 @@ function sessionDesk(root,store,entry,trusted){
       if(type === "files"){
         await register(id,current);
         if(current())await entry.panel.webview.postMessage({type:"file-count",id,count:count(id)});
-      }else await draft(id,current);
+      }else if(type==="decision"){
+        let saved=false;
+        try{saved=await saveDecision(id,msg.record,current)}
+        finally{if(current())await entry.panel.webview.postMessage({type:"decision-result",id,saved})}
+      }else await draft(id,current,msg.export===true);
     }finally{
       if(pending.get(key) === token)pending.delete(key);
     }

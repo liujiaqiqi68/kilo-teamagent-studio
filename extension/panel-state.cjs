@@ -66,6 +66,11 @@ function combine(packets,owner) {
     if(seen.has(row.id))continue;
     seen.add(row.id);tree.push(row);parents.push(row.id);
   }
-  return {...main,at:Math.max(...same.map(p=>p.snapshot.at)),roots,root,children:tree};
+  const observed=same.some(p=>typeof p.snapshot.noDispatch==="boolean");
+  const noDispatch=observed && root.state==="finished" && tree.length===0 &&
+    same.some(p=>p.snapshot.noDispatch===true);
+  const workflow=same.filter(p=>p.snapshot.workflow).sort(newest)[0]?.snapshot.workflow ?? null;
+  const plan=same.filter(p=>p.snapshot.plan).sort(newest)[0]?.snapshot.plan ?? null;
+  return {...main,at:Math.max(...same.map(p=>p.snapshot.at)),roots,root,children:tree,noDispatch,workflow,plan};
 }
 module.exports={combine};

@@ -4,10 +4,10 @@
 
 ```powershell
 python src/build.py
-Get-FileHash .\dist\TeamAgent-Studio-1.4.2.vsix -Algorithm SHA256
+Get-FileHash .\dist\TeamAgent-Studio-1.5.0.vsix -Algorithm SHA256
 ```
 
-预期的哈希见 [Releases 校验清单](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/SHA256SUMS.txt)。
+预期的哈希见 [Releases 校验清单](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/SHA256SUMS.txt)。
 
 ## 快速检查
 
@@ -15,6 +15,9 @@ Get-FileHash .\dist\TeamAgent-Studio-1.4.2.vsix -Algorithm SHA256
 
 ```powershell
 New-Item -ItemType Directory -Force evidence | Out-Null
+node check/workflow-check.cjs
+node check/workflow-restart.cjs
+node check/decision-workflow.cjs
 node check/host-check.cjs
 node check/effort-regression.cjs
 node check/handoff-check.cjs
@@ -37,8 +40,9 @@ node check/narrow.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" --
 
 ```powershell
 python check/verify_release.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<7.8.25 kilo.exe>" "<7.8.32 kilo.exe>" "<TeamAgent 1.3.1 VSIX>"
-python check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.4.1 VSIX>" ".\dist\TeamAgent-Studio-1.4.2.vsix"
+python check/workflow-native.py --kit ".\dist\TeamAgent-Studio-1.5.0-offline.zip" --kilo "<kilo.exe>" --out ".\evidence\workflow-native.json"
+python check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.4.2 VSIX>" ".\dist\TeamAgent-Studio-1.5.0.vsix"
 python check/multiruntime/verify-cases.py --source . --kilo "<7.8.32 kilo.exe>"
 ```
 
-第一条覆盖实际编辑器面板、两个模型提供商、不同用户的模型与档位、50 个子会话、待批准请求与重连。第二条用同一份 VS Code 配置从 [1.4.1](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/tag/v1.4.1) 原地升级，核对编辑器标签上的实际版本、原来固定的会话和登记过的文件。第三条用两个 Kilo 实例检验跨会话请求、正常切换和新增的下一级任务。网关可用性、模型表现和并发上限需在对应环境中验证。
+第一条覆盖实际编辑器面板、两个模型提供商、不同用户的模型与档位、50 个子会话、待批准请求与重连。工作流测试直接从 ZIP 提取 VSIX，运行错值、正值、单人和分片并发用例。原地升级测试用同一份 VS Code 配置从 [1.4.2](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/tag/v1.4.2) 原地升级，核对编辑器标签上的实际版本、原来固定的会话和登记过的文件。多实例测试用两个 Kilo 实例检验跨会话请求、正常切换和新增的下一级任务。网关可用性、模型表现和并发上限需在对应环境中验证。

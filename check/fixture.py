@@ -25,7 +25,7 @@ import zlib
 KIT = Path(__file__).resolve().parents[1]
 OPENER = build_opener(ProxyHandler({}))
 ROUTES = {"A": ("lab-a", "text-demo"), "B": ("lab-b", "vision-demo")}
-ROLES = {"web": "B", "vision": "B", "api": "A", "review": "A"}
+ROLES = {"web": "B", "vision": "B", "api": "A", "review": "B"}
 ROUNDS = 4
 def check(ok, message):
     if not ok:
@@ -61,6 +61,9 @@ def image_bytes(messages):
 
 def receipt(text):
     return sorted(set(re.findall(r"\bEV-[A-Z0-9-]+", text)))
+
+class LocalProviderServer(ThreadingHTTPServer):
+    request_queue_size = 96
 
 class Fixture:
     def __init__(self, root, count):
@@ -120,7 +123,7 @@ class Fixture:
                         mime="application/json"
                     self.send_response(200); self.send_header("Content-Type",mime)
                     self.send_header("Content-Length",str(len(buf))); self.end_headers(); self.wfile.write(buf)
-            srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+            srv=LocalProviderServer(("127.0.0.1",0),Handler)
             srv.label=route
             self.servers.append(srv)
             threading.Thread(target=srv.serve_forever,daemon=True).start()

@@ -31,7 +31,7 @@ async function resolvedCatalog(project,executable,configured){
   try{
     const {stdout}=await run(executable,["models","--verbose"],{
       cwd:project,windowsHide:true,encoding:"utf8",timeout:14000,maxBuffer:48*1024*1024,
-      env:{...process.env,KILO_DISABLE_MODELS_FETCH:"1",KILO_DISABLE_AUTOUPDATE:"1",DO_NOT_TRACK:"1",NO_COLOR:"1"}
+      env:{...process.env,KILO_PURE:"1",KILO_DISABLE_MODELS_FETCH:"1",KILO_DISABLE_AUTOUPDATE:"1",DO_NOT_TRACK:"1",NO_COLOR:"1"}
     });
     const native=readRows(stdout);
     if(!native.length)return configured;

@@ -12,6 +12,7 @@ profile=box/"code-data";exts=box/"extensions";env=make_env(box)
 env["TEAM_TEST_BOX"]=str(box);env.pop("ELECTRON_RUN_AS_NODE",None)
 env.update({"KILO_DISABLE_TELEMETRY":"1","KILOCODE_TELEMETRY_OPTOUT":"1"})
 if fleet:fixture.ROUNDS=8
+if fresh or rebinding:fixture.ROUTES["C"]=("lab-c","judge-demo")
 f=fixture.Fixture(project,49 if fleet else 6);f.release_workers.clear();f.start();p=inspect=None
 def run(args,timeout=90):
     return subprocess.run(args,env=env,cwd=project,timeout=timeout,check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -48,7 +49,7 @@ try:
         run(["node","-e","const h=require(process.argv[1]);h.prepareBridge(process.argv[2],process.argv[3]).then(s=>{if(s!=='added')process.exitCode=1})",str(installed/"host.cjs"),str(project),str(installed/"bridge.js")])
     regular={p.name:p.read_bytes() for p in (project/".kilo"/"agents").glob("*.md")}
     prefs=profile/"User";prefs.mkdir(exist_ok=True,parents=True)
-    (prefs/"settings.json").write_text(json.dumps({"files.simpleDialog.enable":True,"workbench.startupEditor":"none","workbench.tips.enabled":False,"telemetry.telemetryLevel":"off","extensions.autoUpdate":False,"update.mode":"none","window.restoreWindows":"none","workbench.sideBar.location":"left"}))
+    (prefs/"settings.json").write_text(json.dumps({"files.simpleDialog.enable":True,"window.dialogStyle":"custom","workbench.startupEditor":"none","workbench.tips.enabled":False,"telemetry.telemetryLevel":"off","extensions.autoUpdate":False,"update.mode":"none","window.restoreWindows":"none","workbench.sideBar.location":"left"}))
     dev=prep_shim()
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     args=[str(code),*dataflags,"--new-window","--disable-updates","--skip-welcome","--skip-release-notes","--disable-workspace-trust","--locale=zh-cn","--remote-debugging-address=127.0.0.1","--remote-debugging-port="+str(port),"--extensionDevelopmentPath="+str(dev),"--extensionTestsPath="+str(root/"check"/"vscode-run.cjs"),str(project)]
@@ -64,8 +65,8 @@ try:
     if fresh:
         for role in ("teamagent","teamagent-api","teamagent-review","teamagent-vision","teamagent-web"):
             doc=(project/".kilo"/"agents"/(role+".md")).read_text(encoding="utf-8")
-            route="teamagent-profile/visual" if role in ("teamagent-vision","teamagent-web") else "teamagent-profile/main"
-            assert 'model: "'+route+'"' in doc and 'variant: "max"' in doc and "@@" not in doc
+            route="teamagent-profile/review" if role=="teamagent-review" else "teamagent-profile/visual" if role in ("teamagent-vision","teamagent-web") else "teamagent-profile/main"
+            assert 'model: "'+route+'"' in doc and 'variant: "max"' in doc and "@@" not in doc and "teamagent-template: 1.5.0" in doc
         assert (project/".kilo/commands/teamagent.md").exists()
         (root/"evidence/editor-first-run.json").write_text(json.dumps({"status":"PASS","real_VS_Code_first_run":True,"native_model_picker":True,"custom_provider_names_verified":True,"team_roles":5,"project_default":"max","initial_personal_effort_both":"low","previous_config_bytes_preserved":True},indent=2),encoding="utf-8")
     elif rebinding:
@@ -76,7 +77,11 @@ try:
         assert {p.name:p.read_bytes() for p in (project/".kilo"/"agents").glob("*.md")}==regular
     if fresh or rebinding:
         private=Path(env["LOCALAPPDATA"])/"TeamAgentStudio/personal-models-v1.json"
-        assert json.loads(private.read_bytes())=={"version":1,"lead":"lab-a/text-demo","vision":"lab-b/vision-demo","effort":{"lead":"low","vision":"low" if fresh else "high"}}
+        wanted={"version":1,"lead":"lab-a/text-demo","vision":"lab-b/vision-demo","review":"lab-c/judge-demo" if fresh else "lab-a/text-demo","effort":{"lead":"low","vision":"low" if fresh else "high","review":"low" if fresh else "high"}}
+        if rebinding:wanted["reviewSameAsLead"]=True
+        assert json.loads(private.read_bytes())==wanted
+        proof={"status":"PASS","actual_VS_Code_picker":True,"three_model_groups":True,"same_route_requires_second_dialog_and_cancel_creates_no_file":rebinding,"main_route_absent_from_independent_picker":fresh,"stored_private_choices":wanted}
+        (root/"evidence"/("editor-review-"+("three-routes" if fresh else "confirmed-same")+".json")).write_text(json.dumps(proof,indent=2),encoding="utf8")
     print("Packaged editor test PASS",("first-run" if fresh else "rebind" if rebinding else "live sessions"),flush=True)
 finally:
     f.release_workers.set()

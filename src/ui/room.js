@@ -15,25 +15,111 @@ function roleView(key,s){
  const active=group.filter(x=>x.state==="busy"||x.state==="retry").length,done=group.filter(x=>x.state==="finished").length;
  return {state,group,active,done,item};
 }
+function routeUsable(route){
+ if(typeof route!=="string"||route.trim()!==route||route.length>320||route.includes("//"))return false;
+ const i=route.indexOf("/"),p=route.slice(0,i),m=route.slice(i+1);
+ return i>0&&/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*$/u.test(p)&&m===m.trim()&&/^[\p{L}\p{N}_@][\p{L}\p{M}\p{N} _./:@+\-[\]()]*$/u.test(m)&&!m.endsWith("/");
+}
 function routeText(item,config){
- if(item?.model)return "调用 "+item.model+" · "+(item.variant||"档位未报告");
+ if(item?.model){
+   const lead=current?.workflow?.tasks?.some(t=>t.childId===item.id)?current.workflow.leadRoute:current?.plan?.reviews?.find(r=>r.childId===item.id)?.leadRoute;
+   const review=item.role==="review"&&routeUsable(lead)&&routeUsable(item.model)?(item.model===lead?" · 同模型路由复核":" · 不同路由复核"):"";
+   return "调用 "+item.model+" · "+(item.variant||"档位未报告")+review;
+ }
  if(config?.personal)return "个人选择 "+config.personal+" · "+(config.personalEffort||config.variant||"默认档位");
  if(config?.model?.startsWith("teamagent-profile/"))return "请选择本机模型";
  return config?.model?"项目配置 "+config.model+" · "+(config.variant||"默认档位"):"尚无模型记录";
 }
 function childLabel(x){return x.title||"子任务 "+String(x.id).slice(-6)}
-const selectRoot=byId("rootSelect"),filesButton=byId("files"),handoffButton=byId("handoff");
+const selectRoot=byId("rootSelect"),filesButton=byId("files"),handoffButton=byId("handoff"),decisionButton=byId("decision"),exportButton=byId("exportHandoff");
+const decisionDialog=byId("decisionDialog"),decisionForm=byId("decisionForm"),decisionSave=byId("decisionSave");
+let decisionSession="";
 let menuSignature="",pendingWatch=null,attentionID="";
 const attentionButton=byId("attentionRoot");
 function fileCount(n){filesButton.textContent=n?"交付文件 · "+n:"登记文件"}
+const workflowStates={queued:"等待派发",dispatching:"正在派发",running:"执行中",passed:"验收通过",failed:"验收失败",blocked:"已阻断",uncertain:"结果待确认"};
+function workflowState(state){return Object.hasOwn(workflowStates,state)?workflowStates[state]:"未识别的状态 "+String(state||"")}
+let workflowSignature="";
+let profilePair=null;
+function showProfile(s){
+ const panel=byId("profileRoutes"),pair=profilePair,routes=s?.routes||{};
+ panel.hidden=!pair;
+ if(!pair)return;
+ const effort=v=>v===null?"模型默认":v===undefined?"沿用岗位档位":String(v);
+ byId("profileLead").textContent=pair.lead+" · "+effort(pair.effort?.lead);
+ byId("profileVision").textContent=pair.vision+" · "+effort(pair.effort?.vision);
+ const review=routes.review,personalReview=Object.hasOwn(pair,"reviewEffective")?pair.reviewEffective:pair.review;
+ const route=review?.reviewDisabled?null:(review?.personal??personalReview);
+ const same=review?.reviewSameModel??pair.reviewSameRoute;
+ byId("profileReview").textContent=route?route+" · "+(review?.personalEffort||effort(pair.reviewEffortEffective))+
+   (same?" · 已确认与主控同模型":""):"未启用，需选择独立模型或确认使用同模型";
+}
+function showWorkflow(s){
+ const compat=s.compatibility,warn=byId("adapterWarning");
+ warn.hidden=!compat&&!s.root;
+ if(!warn.hidden){
+   const details=[];
+   const version=compat?.kiloVersion&&compat.kiloVersion!=="unknown"?compat.kiloVersion:"未报告";
+   warn.dataset.level=compat?.status||"unknown";
+   for(const [key,label] of [["missingMethods","缺少方法"],["unknownStates","未识别状态"],["unknownEvents","未识别事件"],["invalidResponses","非预期返回"]]){
+     if(Array.isArray(compat?.[key])&&compat[key].length)details.push(label+"："+compat[key].join("、"));
+   }
+   const status=["offline","stale"].includes(s.connection)&&compat?.status==="available"?"接口已识别，本次会话暂不可读":({available:"SDK 观测可用",limited:"SDK 观测受限",unavailable:"SDK 观测不可用"})[compat?.status]||"SDK 能力未报告";
+   warn.textContent="Kilo "+version+" · 协议 "+(Number.isSafeInteger(compat?.protocol)?compat.protocol:"未报告")+" · "+status+(details.length?" · "+details.join(" / "):"");
+ }
+ const panel=byId("workflow"),flow=s.root&&s.workflow;
+ panel.hidden=!flow||typeof flow.id!=="string"||!Array.isArray(flow.tasks);
+ if(panel.hidden){workflowSignature="";panel.open=false;return}
+ const sig=JSON.stringify([s.root.id,flow,s.connection]);
+ if(sig===workflowSignature)return;
+ workflowSignature=sig;
+ const n=value=>Number.isSafeInteger(value)&&value>=0?value:"—";
+ byId("workflowOverview").textContent=(s.connection==="stale"?"上次读数 · ":"")+workflowState(flow.state)+" · 并发上限 "+n(flow.concurrency)+" · 派单预算已用 "+n(flow.dispatches)+"/"+n(flow.maxDispatches)+" 次";
+ byId("workflowId").textContent="工作流 "+flow.id;
+ const list=byId("workflowTasks");list.replaceChildren();
+ for(const task of flow.tasks){
+   if(!task||typeof task.id!=="string")continue;
+   const li=element("li"),line=element("div","workflowLine"),state=element("span","workflowState",workflowState(task.state));
+   state.dataset.state=task.state;line.append(element("b","",task.id),state);li.append(line);
+   if(task.reason)li.append(element("p","",task.reason));
+   if(task.agent==="teamagent-review"&&task.route){
+     const kind=routeUsable(flow.leadRoute)&&routeUsable(task.route)?(task.route===flow.leadRoute?"同模型路由复核":"不同路由复核"):"主控路由待核";
+     li.append(element("p","",kind+" · "+task.route));
+   }
+   const meta=[];
+   if(task.childId)meta.push("子会话 "+task.childId);
+   if(Array.isArray(task.evidence)&&task.evidence.length)meta.push("已报告 "+task.evidence.length+" 项文件证据");
+   if(meta.length)li.append(element("small","",meta.join(" · ")));
+   list.append(li);
+ }
+}
+function closeDecision(){if(decisionDialog.open)decisionDialog.close();decisionSession="";decisionSave.disabled=false}
+decisionButton.onclick=()=>{
+ if(!current?.root||decisionButton.disabled)return;
+ decisionForm.reset();decisionSession=current.root.id;
+ byId("decisionSession").textContent=(current.root.title||"团队任务")+" · "+decisionSession;
+ decisionSave.disabled=false;decisionDialog.showModal();byId("decisionText").focus();
+};
+byId("decisionClose").onclick=closeDecision;byId("decisionCancel").onclick=closeDecision;
+decisionDialog.addEventListener("close",()=>{decisionSession="";decisionSave.disabled=false});
+decisionForm.addEventListener("submit",e=>{
+ e.preventDefault();
+ if(decisionSave.disabled||decisionButton.disabled||!decisionSession||current?.root?.id!==decisionSession)return;
+ const record={source:byId("decisionSource").value,decision:byId("decisionText").value.trim(),reason:byId("decisionReason").value.trim(),evidence:byId("decisionEvidence").value.trim(),next:byId("decisionNext").value.trim()};
+ for(const [field,value] of [["decisionText",record.decision],["decisionReason",record.reason],["decisionNext",record.next]]){
+   if(!value){byId(field).focus();return}
+ }
+ decisionSave.disabled=true;api.postMessage({type:"decision",id:decisionSession,record});
+});
 function deskView(s){
  const roots=Array.isArray(s.roots)?s.roots:[];
  const section=byId("sessionTools");
- section.hidden=!roots.length&&!s.watch;
+ section.hidden=!roots.length&&!s.watch&&!s.root;
+ if(decisionSession&&(s.connection!=="ready"||s.root?.id!==decisionSession))closeDecision();
  if(section.hidden)return;
  if(pendingWatch!==null&&pendingWatch===s.watch)pendingWatch=null;
  const locked=pendingWatch!==null||s.connection!=="ready"||!s.root;
- filesButton.disabled=locked;handoffButton.disabled=locked;
+ filesButton.disabled=locked;handoffButton.disabled=locked;decisionButton.disabled=locked;exportButton.disabled=locked;
  fileCount(s.fileCount||0);
  const blocked=roots.filter(r=>r.attention>0&&r.id!==s.root?.id);
  attentionID=blocked[0]?.id||"";
@@ -50,7 +136,10 @@ function deskView(s){
  selectRoot.disabled=s.connection==="stale"||s.connection==="offline";
 }
 selectRoot.onchange=()=>{
- pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;
+ pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;decisionButton.disabled=true;exportButton.disabled=true;closeDecision();
+ byId("workflow").hidden=true;byId("noDispatch").hidden=true;byId("adapterWarning").hidden=true;
+ for(const id of ["planned","observed","done","failed","working","peak"])byId(id).textContent="—";
+ byId("planSource").textContent="";
  byId("source").dataset.kind="pending";byId("source").textContent="正在切换";
  byId("caption").textContent="正在切换，等待所选会话的本机进度。";
  api.postMessage({type:"pin",id:pendingWatch});
@@ -58,18 +147,33 @@ selectRoot.onchange=()=>{
 attentionButton.onclick=()=>{if(attentionID){selectRoot.value=attentionID;selectRoot.onchange()}};
 filesButton.onclick=()=>{if(current?.root&&!filesButton.disabled)api.postMessage({type:"files",id:current.root.id})};
 handoffButton.onclick=()=>{if(current?.root&&!handoffButton.disabled)api.postMessage({type:"handoff",id:current.root.id})};
+exportButton.onclick=()=>{if(current?.root&&!exportButton.disabled)api.postMessage({type:"handoff",id:current.root.id,export:true})};
 function present(s){
- current=s;deskView(s);const list=Array.isArray(s.children)?s.children:[];s.children=list;
+ current=s;deskView(s);showWorkflow(s);showProfile(s);const observed=new Map();
+ for(const row of Array.isArray(s.children)?s.children:[]){
+   if(!row||typeof row.id!=="string"||!row.id||row.id===s.root?.id)continue;
+   if(!observed.has(row.id)||(row.ended||0)>=(observed.get(row.id).ended||0))observed.set(row.id,row);
+ }
+ const list=[...observed.values()];s.children=list;
  const healthy=["ready","waiting","stale"].includes(s.connection),root=s.root;
  const source=byId("source");source.dataset.kind=s.connection;
  source.textContent=s.connection==="stale"?"上次读数 · 正在重连":s.connection==="ready"?"本机实时":s.connection==="waiting"?"本机已连接 · 等待派单":"连接中断";
  byId("project").textContent=root?(root.title||"TeamAgent 协作任务"):s.connection==="waiting"?"等待团队派单":"等待连接 Kilo";
  byId("caption").textContent=s.hint||(s.watch?"已固定此会话，其他任务更新时继续显示这一项。":"自动跟随本项目的活跃团队会话。");
- byId("observed").textContent=healthy?list.length:"—";
+ const frozen=typeof s.workflow?.id==="string"&&Array.isArray(s.workflow.tasks);
+ const hasPlan=["declared","dispatch-intent"].includes(s.plan?.source)&&Number.isSafeInteger(s.plan.count)&&s.plan.count>=0;
+ const planned=frozen?s.workflow.tasks.length:hasPlan?s.plan.count:"未登记";
+ byId("planned").textContent=healthy&&root?planned:"—";
+ byId("planSource").textContent=healthy&&root?(frozen?"冻结工作流":!hasPlan?"计划未登记":s.plan.source==="declared"?"开工前冻结的计划":"逐笔登记的派单意向，事先总数未知"):"";
+ byId("observed").textContent=healthy&&root?list.length:"—";
  const busyCount=list.filter(x=>x.state==="busy").length;
  if(root){if(root.id!==followedSession){followedSession=root.id;sampledPeak=0;detailFilter=null}sampledPeak=Math.max(sampledPeak,busyCount)}
- byId("working").textContent=healthy?busyCount:"—";byId("peak").textContent=healthy&&root?sampledPeak:"—";
- byId("done").textContent=healthy?list.filter(x=>x.state==="finished").length:"—";
+ byId("working").textContent=healthy&&root?busyCount:"—";byId("peak").textContent=healthy&&root?sampledPeak:"—";
+ const ended=list.filter(x=>x.state==="finished"||x.state==="failed").length,failed=list.filter(x=>x.state==="failed").length;
+ byId("done").textContent=healthy&&root?ended:"—";byId("failed").textContent=healthy&&root?failed:"—";
+ const solo=byId("noDispatch");
+ solo.hidden=!(s.noDispatch===true&&root?.state==="finished"&&!list.length&&["ready","stale"].includes(s.connection));
+ if(!solo.hidden)byId("noDispatchDetail").textContent=(s.connection==="stale"?"上次采样":"本次采样")+"中主控已结束，实际子会话为零。";
  byId("bayStatus").textContent=root?(captions[root.state]||"状态待确认"):"等待信号";
  displayFleet(s);
  const flagged=(root?[root,...list]:list).filter(x=>issueStates.has(x.state)).sort((a,b)=>severity[a.state]-severity[b.state]);
@@ -140,13 +244,19 @@ function showNotice(title,detail,reload=false,setup=false){
 window.addEventListener("message",event=>{
  const msg=event.data;
  if(!msg||typeof msg!=="object")return;
+ if(msg.type==="decision-result"&&decisionSession===msg.id){if(msg.saved)closeDecision();else decisionSave.disabled=false;return}
  if(msg.type==="file-count"&&current?.root?.id===msg.id){current.fileCount=msg.count;fileCount(msg.count);return}
- if(msg.type==="profile"){profileAllowed=msg.available===true;hasPersonal=!!msg.pair;modelButton.textContent=hasPersonal?"我的模型":"首次设置";effortButton.title="更改本人全队或分组思考档位";modelButton.hidden=!profileAllowed||!setupButton.hidden;effortButton.hidden=modelButton.hidden||!hasPersonal;modelButton.title=msg.pair?"主控 "+msg.pair.lead+" · 看图 "+msg.pair.vision:"选择自己在 Kilo 使用的两个模型";return}
+ if(msg.type==="profile"){
+   profileAllowed=msg.available===true;profilePair=msg.pair||null;hasPersonal=!!profilePair;showProfile(current);
+   modelButton.textContent=hasPersonal?"我的模型":"首次设置";effortButton.title="更改本人全队或分组思考档位";
+   modelButton.hidden=!profileAllowed||!setupButton.hidden;effortButton.hidden=modelButton.hidden||!hasPersonal;
+   modelButton.title="设置个人主控、看图和复核模型";return;
+ }
  if(msg.type==="status"&&msg.snapshot?.mode==="live"&&Array.isArray(msg.snapshot.children)){
    if(pendingWatch!==null&&msg.snapshot.watch!==pendingWatch)return;
    reloadButton.hidden=true;setupButton.hidden=true;modelButton.hidden=!profileAllowed;effortButton.hidden=modelButton.hidden||!hasPersonal;
    if(["waiting","ready"].includes(msg.snapshot.connection)){lastGood=msg.snapshot;present(msg.snapshot)}
-   else if(lastGood)present({...lastGood,connection:"stale",hint:msg.snapshot.hint||"正在重连，保留上次收到的进度。"});
+   else if(lastGood)present({...lastGood,connection:"stale",compatibility:msg.snapshot.compatibility||lastGood.compatibility,hint:msg.snapshot.hint||"正在重连，保留上次收到的进度。"});
    else present(msg.snapshot);
  }else if(msg.type==="notice"){
    if(lastGood&&msg.reason==="lost"){reloadButton.hidden=true;present({...lastGood,connection:"stale",hint:"正在重连。以下保留上次收到的进度。"});}

@@ -114,8 +114,20 @@ setTimeout(()=>vscode.commands.executeCommand("workbench.action.closeWindow"),70
         stage=json.loads((box/("version-"+version+".json")).read_bytes())
         if retained is None:retained=stage["same_retained_session"]
         assert stage.pop("same_retained_session")==retained
-        assert all(hashfile(p)==h for p,h in protected.items()),"Existing project or user preferences changed"
-        stage.update({"vsix_sha256":hashfile(package),"listed_once":True,"preserved_session":True,"preserved_models_efforts_roles_config":True})
+        migrated=[]
+        for path,expected in protected.items():
+            previous_template = path.suffix==".md" and path.parent.name in ("agents","commands")
+            if idx and ships(package,"template-upgrade.cjs") and previous_template:
+                assert hashfile(path)!=expected and "1.5.0" in path.read_text(encoding="utf-8-sig"),path.name
+                migrated.append(path.name)
+            else:
+                assert hashfile(path)==expected,("User preferences or unrelated config changed",path.name)
+        if idx and ships(package,"template-upgrade.cjs"):
+            assert len(migrated)==6
+            role_dir=proj/".kilo/agents"
+            route=lambda n:next(x for x in (role_dir/n).read_text(encoding="utf-8-sig").splitlines() if x.startswith("model:"))
+            assert route("teamagent-review.md")!=route("teamagent.md")
+        stage.update({"vsix_sha256":hashfile(package),"listed_once":True,"preserved_session":True,"personal_profile_and_unrelated_config_unchanged":True,"templates_migrated":len(migrated)})
         versions.append(stage);print("Verified installed version",version,flush=True)
     result={"status":"PASS","shared_editor_profile":True,"shared_project_and_kilo_db":True,"synthetic_loopback_provider":True,"versions":versions,"company_endpoint_tested":False}
     if audited_ui:

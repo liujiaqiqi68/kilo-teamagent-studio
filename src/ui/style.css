@@ -34,3 +34,41 @@
 
 .deskActions #attentionRoot {color:#ffe3ad;border-color:#a98141;background:#342b20}
 .deskActions [hidden] {display:none}
+.adapterWarning,.workflow {margin:0 0 14px;padding:10px 14px;border:1px solid #40546c;border-radius:10px;background:#142237;font-size:12px;overflow-wrap:anywhere}
+.adapterWarning {border-color:#876b46;background:#302b24;color:#ffdfaa}
+.workflow summary {cursor:pointer;color:#d2e6ed}
+.workflow summary strong {margin-right:12px;font-size:14px}
+#workflowOverview,.workflowBody small,#decisionSession {color:#a9c1cf}
+.workflowBody {padding:10px 0 2px}
+#workflowId {font:12px Consolas,"Microsoft YaHei",monospace;color:#c2d2df}
+#workflowTasks {list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;margin:10px 0 0;padding:0}
+#workflowTasks li {border-left:2px solid #426579;padding:2px 10px;min-width:0}
+#workflowTasks p,#workflowTasks small {display:block;margin-top:4px;line-height:1.4}
+.workflowLine {display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.workflowState {color:#a8cae5}.workflowState[data-state=passed] {color:#a4edc3}
+.workflowState[data-state=failed],.workflowState[data-state=blocked],.workflowState[data-state=uncertain] {color:#ffd398}
+.decisionDialog {width:min(560px,94vw);max-height:90vh;overflow:auto}
+.decisionDialog .dialogHead {padding:14px 18px;align-items:flex-start}
+.decisionDialog h2 {margin:0;font-size:20px}
+#decisionSession {margin:4px 0 0;overflow-wrap:anywhere;font-size:12px}
+#decisionClose {font-size:22px;min-width:32px;margin-left:8px}
+.decisionFields {display:grid;gap:9px;padding:12px 18px}
+.decisionFields label {display:block;font-size:13px;color:#d8e5eb}
+.decisionFields small {color:#a6bdc9;font-size:11px}
+.decisionFields textarea,.decisionFields select {display:block;width:100%;margin-top:4px;border:1px solid #486076;border-radius:6px;background:#101b2b;color:#eef2fa;padding:6px 8px;font:inherit}
+.decisionFields textarea {resize:vertical;min-height:38px}
+.decisionFields textarea:focus-visible {outline:2px solid #8ef4da;outline-offset:2px}
+.decisionFoot {display:flex;justify-content:flex-end;gap:8px;padding:3px 18px 14px}
+.decisionFoot button {padding:5px 12px}
+#decisionSave {background:#275745;border-color:#609887;color:#e2fff1}
+.countFoot {display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:4px 12px;color:#aac0cc;font-size:11px;margin:-15px 2px 17px}
+.countFoot b {font-family:Consolas,monospace;color:#dce9ef}
+.metrics #planned {font-size:clamp(17px,2vw,25px);color:#d6e5f6}
+.metrics #done {color:#a9d3e9}.metrics #failed {color:#ffb4a4}
+.noDispatch {padding:10px 14px;margin-bottom:12px;border:1px solid #b26068;border-radius:8px;background:#3a202b;color:#ffd7db;font-size:13px}
+.adapterWarning[data-level=available],.adapterWarning[data-level=unknown] {border:0;border-left:2px solid #527286;background:transparent;color:#aabecb;border-radius:0;padding:3px 9px}
+.profileRoutes {margin:13px 0 2px}
+.profileRoutes dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));margin:9px 0 0;gap:10px}
+.profileRoutes dt {color:#a7becf;font-size:11px}
+.profileRoutes dd {margin:4px 0 0;color:#e1edf2;font-size:12px}
+@media(max-width:780px){.countFoot{margin:-5px 0 12px;justify-content:flex-start}}

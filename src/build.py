@@ -47,14 +47,16 @@ def main():
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="json" ContentType="application/json"/><Default Extension="vsixmanifest" ContentType="text/xml"/>
 <Default Extension="js" ContentType="application/javascript"/><Default Extension="cjs" ContentType="application/javascript"/>
-<Default Extension="html" ContentType="text/html"/><Default Extension="md" ContentType="text/markdown"/>
+<Default Extension="mjs" ContentType="application/javascript"/><Default Extension="html" ContentType="text/html"/><Default Extension="md" ContentType="text/markdown"/>
 <Default Extension="txt" ContentType="text/plain"/></Types>'''
     license_bytes = (ROOT / "LICENSE").read_bytes()
     guide = QUICKSTART.read_bytes()
     files = {"extension.vsixmanifest":manifest.encode(), "[Content_Types].xml":types.encode(),
              "extension/LICENSE.txt":license_bytes, "extension/README.md":guide}
     for name in ("package.json", "board.html", "extension.cjs", "host.cjs", "team.cjs", "bridge.js",
-                 "personal.cjs", "effort.cjs", "kilo-catalog.cjs", "effort-picker.cjs", "session-desk.cjs", "handoff.cjs", "panel-state.cjs", "profile-encoding.cjs"):
+                 "personal.cjs", "effort.cjs", "kilo-catalog.cjs", "effort-picker.cjs", "session-desk.cjs", "handoff.cjs", "panel-state.cjs", "profile-encoding.cjs",
+                 "workflow.cjs", "workflow-tools.cjs", "template-upgrade.cjs", "legacy-registration.cjs",
+                 "trusted-runtime.cjs", "trusted-loader.mjs", "sdk-compat.cjs"):
         files["extension/" + name] = (EXT / name).read_bytes()
     for f in sorted((EXT/"starter").glob("*.md")):
         files["extension/starter/" + f.name] = f.read_bytes()

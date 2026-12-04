@@ -10,6 +10,7 @@ const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"desk-narrow-")), profile=path.
 const idA="ses_sample_demo_AA0001", idB="ses_sample_demo_BB0002";
 const sampled=Date.UTC(2026,0,2,9,15);
 const title="组件库 · 发布检查";
+const checkWorkflow=process.argv.includes("--workflow");
 const state={mode:"live",connection:"ready",watch:idA,routes:{},at:sampled,fileCount:1,
   root:{id:idA,title,role:"lead",state:"busy",model:"demo/planner",variant:"standard"},
   roots:[{id:idA,title,state:"busy",attention:0},{id:idB,title:"网页 · 布局调整",state:"busy",attention:1}],
@@ -19,12 +20,33 @@ const state={mode:"live",connection:"ready",watch:idA,routes:{},at:sampled,fileC
     {id:"ses_sampleChild03",parent:idA,title:"检查窄屏预览",role:"vision",state:"busy",model:"demo/vision",variant:"high",started:sampled-23000},
     {id:"ses_sampleChild04",parent:idA,title:"复核变更列表",role:"review",state:"finished",model:"demo/text",variant:"standard",started:sampled-26000,ended:sampled-9000}
   ]};
+const pair={lead:"demo/planner",vision:"demo/web",reviewEffective:"demo/auditor",reviewSameRoute:false,reviewEffortEffective:"high",effort:{lead:"standard",vision:"high"}};
+if(checkWorkflow){
+ state.children[3].state="failed";
+ state.workflow={id:"weekly-release",state:"blocked",concurrency:2,maxDispatches:6,dispatches:4,tasks:[
+  {id:"组件清单",state:"running",childId:state.children[0].id,reason:"正在核对输入清单"},
+  {id:"示例页面",state:"passed",childId:state.children[1].id,reason:"示例文件已生成",evidence:[{path:"示例页.html",sha256:"a".repeat(64)}]},
+  {id:"跨端预览",state:"running",childId:state.children[2].id,reason:"等待预览结果"},
+  {id:"签收核对",state:"failed",childId:state.children[3].id,reason:"缺少窄屏验收截图"},
+  {id:"发布登记",state:"blocked",reason:"等待签收核对通过"}]};
+ state.compatibility={status:"limited",kiloVersion:"7.8.32",protocol:3,missingMethods:["session.status"],unknownEvents:[],unknownStates:[],invalidResponses:[]};
+}
 const evidence=path.join(root,"evidence");
 await fs.mkdir(evidence,{recursive:true});
 const nonce="layoutCheck42";
 const setup='<script nonce="'+nonce+'">window.testEvents=[];window.acquireVsCodeApi=()=>({postMessage:m=>window.testEvents.push(m)});</script>';
-const live='<script nonce="'+nonce+'">window.postMessage('+JSON.stringify({type:"status",snapshot:state})+', "*");</script>';
-const source=(await fs.readFile(path.join(root,"extension/board.html"),"utf8")).replaceAll("__SCRIPT_NONCE__",nonce);
+const initial=[{type:"status",snapshot:state}];
+if(checkWorkflow)initial.push({type:"profile",available:true,pair});
+const live='<script nonce="'+nonce+'">'+initial.map(m=>"window.postMessage("+JSON.stringify(m)+',"*");').join("")+"</script>";
+let source;
+if(process.argv.includes("--source")){
+ source=await fs.readFile(path.join(root,"src/ui/layout.html"),"utf8");
+ for(const [marker,name] of Object.entries({STYLE:"style.css",ART:"art.js",FLEET:"fleet.js",APP:"room.js"})){
+  const data=await fs.readFile(path.join(root,"src/ui",name),"utf8");
+  source=source.replace("/*__"+marker+"__*/",()=>data);
+ }
+}else source=await fs.readFile(path.join(root,"extension/board.html"),"utf8");
+source=source.replaceAll("__SCRIPT_NONCE__",nonce);
 const file=path.join(tmp,"panel.html");await fs.writeFile(file,source.replace("</head>",setup+"</head>").replace("</body>",live+"</body>"));
 const chrome=process.argv[2];assert(chrome,"Pass the path to Chrome");
 const child=spawn(chrome,["--headless","--disable-gpu","--disable-background-networking","--disable-extensions","--no-first-run","--no-default-browser-check","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"about:blank"],{windowsHide:true,stdio:"ignore"});
@@ -43,7 +65,12 @@ try{
  await send("Page.enable");
  const dimensions=[];
  await send("Emulation.setTimezoneOverride",{timezoneId:"UTC"});
- for(const width of (process.argv.includes("--preview")?[1200,440,360]:[440,360])){
+ const post=async packet=>evaluate("window.postMessage("+JSON.stringify(packet)+", '*')");
+ const screenshot=async name=>{
+  const shot=await send("Page.captureScreenshot",{format:"png",fromSurface:true});
+  await fs.writeFile(path.join(evidence,name),Buffer.from(shot.data,"base64"));
+ };
+ for(const width of (checkWorkflow||process.argv.includes("--preview")?[1200,440,360]:[440,360])){
   await send("Emulation.setDeviceMetricsOverride",{width,height:width===1200?880:840,deviceScaleFactor:1,mobile:false});
   await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
   await send("Page.navigate",{url:pathToFileURL(file).href+"?w="+width});
@@ -52,13 +79,58 @@ try{
   const metrics=await evaluate("({viewport:innerWidth,doc:document.documentElement.scrollWidth,fields:[...document.querySelectorAll('#sessionTools button,#sessionTools select')].filter(x=>!x.hidden).map(n=>{const r=n.getBoundingClientRect();return [n.id,Math.round(r.left),Math.round(r.right),Math.round(r.top)]})})");
   assert.equal(metrics.viewport,width);assert(metrics.doc<=width,JSON.stringify(metrics));
   assert(metrics.fields.every(x=>x[1]>=0&&x[2]<=width&&x[3]<840),JSON.stringify(metrics));
-  const shot=await send("Page.captureScreenshot",{format:"png",fromSurface:true});
-  await fs.writeFile(path.join(evidence,width===1200?"panel-preview.png":"layout-"+width+".png"),Buffer.from(shot.data,"base64"));
+  if(checkWorkflow){
+   const values=()=>evaluate("['planned','observed','done','failed'].map(id=>document.getElementById(id).textContent)");
+   assert.deepEqual(await values(),["5","4","2","1"]);
+   assert(await evaluate("document.querySelector('#adapterWarning').textContent.includes('7.8.32')&&document.querySelector('#adapterWarning').textContent.includes('session.status')"));
+   assert(await evaluate("document.querySelector('#profileReview').textContent.includes('demo/auditor')&&!document.querySelector('#profileRoutes').hidden"));
+   await evaluate("document.querySelector('#exportHandoff').click()");
+   assert.deepEqual(await evaluate("window.testEvents.at(-1)"),{type:"handoff",id:idA,export:true});
+   await evaluate("document.querySelector('#workflow').open=true");
+   assert(await evaluate("document.querySelector('#workflowTasks').children.length===5&&document.querySelector('#workflowTasks').textContent.includes('缺少窄屏验收截图')"));
+   await screenshot("workflow-"+width+".png");
+   await evaluate("document.querySelector('#decision').click();document.querySelector('#decisionText').value='按签收版本交付';document.querySelector('#decisionReason').value='双方已确认范围';document.querySelector('#decisionEvidence').value='周五签收单';document.querySelector('#decisionNext').value='收到复核回执后归档'");
+   assert(await evaluate("document.querySelector('#decisionDialog').open"));
+   if(width===440)await screenshot("decision-form-440.png");
+   await evaluate("document.querySelector('#decisionForm').requestSubmit()");
+   const event=await evaluate("window.testEvents.at(-1)");
+   assert.equal(event.type,"decision");assert.equal(event.id,idA);assert.equal(event.record.source,"user");assert.equal(event.record.reason,"双方已确认范围");
+   await post({type:"decision-result",id:idA,saved:false});
+   await until(()=>evaluate("document.querySelector('#decisionDialog').open&&!document.querySelector('#decisionSave').disabled"));
+   await evaluate("document.querySelector('#decisionSource').value='model';document.querySelector('#decisionForm').requestSubmit()");
+   assert.equal((await evaluate("window.testEvents.at(-1)")).record.source,"model");
+   await post({type:"decision-result",id:idA,saved:true});await until(()=>evaluate("!document.querySelector('#decisionDialog').open"));
+   const duplicate={...state,children:[...state.children,state.children[0]]};await post({type:"status",snapshot:duplicate});
+   await until(()=>evaluate("document.querySelector('#observed').textContent==='4'"));
+   const soloId="ses_sample_demo_SOLO003",soloTitle="单人周报草稿";
+   const solo={...state,compatibility:{kiloVersion:"7.8.32",protocol:3,status:"available"},watch:soloId,roots:[{id:soloId,title:soloTitle,state:"finished",attention:0}],fileCount:0,children:[],workflow:undefined,noDispatch:true,root:{...state.root,id:soloId,title:soloTitle,state:"finished"}};
+   await post({type:"status",snapshot:solo});
+   await until(()=>evaluate("!document.querySelector('#noDispatch').hidden&&document.querySelector('#planned').textContent==='未登记'"));
+   assert.deepEqual(await values(),["未登记","0","0","0"]);
+   if(width===360)await screenshot("no-dispatch-360.png");
+   const rolling={...solo,plan:{id:"p",source:"dispatch-intent",count:1,tasks:[]},noDispatch:false};
+   await post({type:"status",snapshot:rolling});await until(()=>evaluate("document.querySelector('#noDispatch').hidden&&document.querySelector('#planSource').textContent.includes('逐笔登记')"));
+   const planned={...rolling,plan:{id:"p",source:"declared",count:3,tasks:[]},root:{...solo.root,state:"busy"},noDispatch:true};
+   await post({type:"status",snapshot:planned});await until(()=>evaluate("document.querySelector('#planned').textContent==='3'&&document.querySelector('#noDispatch').hidden"));
+   await post({type:"status",snapshot:{...state,noDispatch:true}});await until(()=>evaluate("document.querySelector('#observed').textContent==='4'&&document.querySelector('#noDispatch').hidden"));
+   if(width===440){
+    await evaluate("document.querySelector('#profileRoutes').open=true;document.querySelector('#profileRoutes').scrollIntoView({block:'center'})");
+    await screenshot("personal-routes-440.png");await evaluate("window.scrollTo(0,0)");
+   }
+   await post({type:"profile",available:true,pair:{...pair,reviewEffective:pair.lead,reviewSameRoute:true}});
+   await until(()=>evaluate("document.querySelector('#profileReview').textContent.includes('已确认与主控同模型')"));
+   await post({type:"profile",available:true,pair:{...pair,reviewEffective:null,reviewSameRoute:false}});
+   await until(()=>evaluate("document.querySelector('#profileReview').textContent.includes('未启用')"));
+   await evaluate("document.querySelector('#decision').click()");
+   await post({type:"status",snapshot:{...state,connection:"offline",root:null,children:[],compatibility:{...state.compatibility,status:"unavailable"}}});
+   await until(()=>evaluate("!document.querySelector('#decisionDialog').open&&document.querySelector('#decision').disabled&&document.querySelector('#adapterWarning').textContent.includes('不可用')"));
+   await post({type:"status",snapshot:state});await until(()=>evaluate("!document.querySelector('#decision').disabled"));
+  }else await screenshot(width===1200?"panel-preview.png":"layout-"+width+".png");
   await evaluate("document.querySelector('#attentionRoot').click()");
   const action=await evaluate("window.testEvents.at(-1)");
   assert.deepEqual(action,{type:"pin",id:idB});
   dimensions.push(metrics);
  }
- await fs.writeFile(path.join(root,"evidence/layout.json"),JSON.stringify({status:"PASS",surface:"shipped panel rendered in real headless Chrome with synthetic state",dimensions,cross_team_attention_button_targets_correct_root:true},null,2));
+ await fs.writeFile(path.join(evidence,checkWorkflow?"workflow-layout.json":"layout.json"),JSON.stringify({status:"PASS",surface:(process.argv.includes("--source")?"source-assembled panel":"shipped panel")+" rendered in real headless Chrome with synthetic state",dimensions,cross_team_attention_button_targets_correct_root:true,decision_workflow_models_and_no_dispatch:checkWorkflow},null,2));
  console.log("Panel widths and attention button PASS",dimensions.map(d=>d.viewport));
 }finally{if(ws?.readyState===WebSocket.OPEN)ws.close();child.kill();}

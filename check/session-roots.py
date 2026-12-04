@@ -93,9 +93,10 @@ try:
     assert a not in {s["id"] for s in horizon}
     mark=time.time()*1000
     stayed=wait(lambda:at(a,a) if snap()["at"]>mark and len(snap()["roots"])==1 else None)
-    assert all(p.read_bytes()==data for p,data in older_files.items()) and (project/"kilo.json").read_bytes()==original_config
+    assert all(p.read_bytes()==data for p,data in older_files.items() if p!=prior_reg) and (project/"kilo.json").read_bytes()==original_config
+    assert json.loads(prior_reg.read_bytes())["plugin"]==[]
     assert all(secret not in json.dumps(stayed) for secret in fx.secrets.values())
-    result={"status":"PASS","official_kilo":call("/global/health")["version"],"real_team_roots":2,"child_trees_disjoint":True,"busy_auto_and_finished_pin":True,"cross_root_real_child_approval":True,"only_explicit_approval_releases":True,"return_to_auto":True,"missing_pin_did_not_jump":True,"pinned_beyond_60":True,"old_1_3_1_plugin_and_config_bytes_preserved":True,"provider":"scripted loopback; company gateway untested"}
+    result={"status":"PASS","official_kilo":call("/global/health")["version"],"real_team_roots":2,"child_trees_disjoint":True,"busy_auto_and_finished_pin":True,"cross_root_real_child_approval":True,"only_explicit_approval_releases":True,"return_to_auto":True,"missing_pin_did_not_jump":True,"pinned_beyond_60":True,"official_old_module_bytes_preserved_and_project_registrations_removed":True,"provider":"scripted loopback; company gateway untested"}
     (root/"evidence"/("sessions-"+result["official_kilo"]+".json")).write_text(json.dumps(result,indent=2),encoding="utf8"); print(result,flush=True)
 finally:
     (box/"close.flag").touch()

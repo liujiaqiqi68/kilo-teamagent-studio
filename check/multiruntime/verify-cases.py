@@ -16,7 +16,7 @@ else:
     if out==src or src in out.parents:args.error("Use a new temporary output directory outside the source tree")
     out.mkdir(parents=True,exist_ok=False)
 print("Synthetic run:",out,flush=True)
-env={**os.environ,"PYTHONDONTWRITEBYTECODE":"1"}
+env={**os.environ,"PYTHONDONTWRITEBYTECODE":"1","TEMP":str(out),"TMP":str(out)}
 checks={}
 versions=set()
 def run(case,script,*extra):

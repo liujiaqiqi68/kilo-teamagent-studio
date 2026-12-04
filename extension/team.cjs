@@ -35,8 +35,8 @@ async function catalogFor(project,executable){
   return resolved.map(m=>taskEfforts.has(m.route)?{...m,taskOverride:taskEfforts.get(m.route)}:m);
 }
 async function routesFor(project){return (await catalogFor(project)).map(m=>m.route).sort()}
-async function createTeam(project,starter,lead,flash,variant="max"){
-  if(!routeOK(lead)||!routeOK(flash)||!/^[A-Za-z0-9_.-]{1,40}$/.test(variant))throw Error("route");
+async function createTeam(project,starter,lead,flash,variant="max",review=lead===flash?SLOTS.review:flash){
+  if(!routeOK(lead)||!routeOK(flash)||!routeOK(review)||!/^[A-Za-z0-9_.-]{1,40}$/.test(variant))throw Error("route");
   const root=await fs.realpath(project),kilo=path.join(root,".kilo"),agentDir=path.join(kilo,"agents"),cmdDir=path.join(kilo,"commands");
   for(const d of [kilo,agentDir,cmdDir]){
     await fs.mkdir(d).catch(e=>{if(e.code!=="EEXIST")throw e});
@@ -53,7 +53,7 @@ async function createTeam(project,starter,lead,flash,variant="max"){
     const planned=[{file:path.join(cmdDir,"teamagent.md"),bytes:command}];
     for(const name of roles){
       const tpl=await fs.readFile(path.join(starter,name+".md"),"utf8");
-      const source=tpl.replaceAll("@@GLM@@",lead).replaceAll("@@FLASH@@",flash).replaceAll("@@VARIANT@@",'variant: "'+variant+'"\n');
+      const source=tpl.replaceAll("@@GLM@@",lead).replaceAll("@@FLASH@@",flash).replaceAll("@@REVIEW@@",review).replaceAll("@@VARIANT@@",'variant: "'+variant+'"\n');
       planned.push({file:path.join(agentDir,name+".md"),bytes:Buffer.from(source)});
     }
     const missing=[];

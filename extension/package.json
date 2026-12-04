@@ -1,9 +1,9 @@
 {
   "name": "teamagent-studio",
   "displayName": "TeamAgent 协作舱",
-  "description": "查看 Kilo 团队分工，固定项目会话，并用本地文件指纹生成交接单。",
+  "description": "在本机 Kilo 分派多模型团队，用工作流验收交付、核对真实子会话并生成交接单。",
   "publisher": "teamagent-local",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -43,6 +43,10 @@
       {
         "command": "teamagentStudio.effort",
         "title": "TeamAgent: 我的档位"
+      },
+      {
+        "command": "teamagentStudio.disableProject",
+        "title": "TeamAgent: 停用本项目的本机集成"
       }
     ],
     "menus": {
