@@ -5,6 +5,7 @@ import fixture
 from lab import configure,make_env
 root=Path(__file__).resolve().parents[1]
 code=Path(sys.argv[1]); official=Path(sys.argv[2]); fresh="--fresh" in sys.argv;fleet="--fleet" in sys.argv;rebinding="--rebind" in sys.argv
+desk="--desk" in sys.argv
 box=Path(tempfile.mkdtemp(prefix="tstudio-editor-")).resolve();print("Isolated editor",box,flush=True)
 project=box/"team-demo";project.mkdir()
 profile=box/"code-data";exts=box/"extensions";env=make_env(box)
@@ -20,10 +21,13 @@ def prep_shim():
     (dev/"noop.cjs").write_text("exports.activate=()=>{};")
     return dev
 try:
+    if desk:
+        (box/"desk.mode").touch()
+        (project/"review.csv").write_text("v1,data",encoding="utf8")
     configure(project,f)
     config=project/"kilo.json";cfg=json.loads(config.read_text());cfg["$schema"]="https://app.kilo.ai/config.json";cfg["plugin"]=["./fixture-driver.js"]
     for key,provider in cfg["provider"].items():
-        provider["name"]="研发服务" if key=="lab-a" else "图文服务"
+        provider["name"]="文本服务" if key=="lab-a" else "图文服务"
         for model in provider["models"].values():model["name"]="我的助手"
     config.write_text(json.dumps(cfg),encoding="utf-8");shutil.copyfile(root/"check"/"editor-driver.js",project/"fixture-driver.js")
     initial=config.read_bytes()
@@ -37,19 +41,19 @@ try:
     installed=next(exts.glob("teamagent-local.teamagent-studio-*"))
     # A previously registered workspace, as after the optional first reload. New-workspace registration is tested by protected.py.
     if not fresh:
-        run(["node","-e","require(process.argv[1]).createTeam(process.argv[2],process.argv[3],'lab-a/glm-team','lab-b/flash-team').then(s=>{if(s!=='added')process.exitCode=1})",str(installed/"team.cjs"),str(project),str(installed/"starter")])
+        run(["node","-e","require(process.argv[1]).createTeam(process.argv[2],process.argv[3],'lab-a/text-demo','lab-b/vision-demo').then(s=>{if(s!=='added')process.exitCode=1})",str(installed/"team.cjs"),str(project),str(installed/"starter")])
         if rebinding:
             for rolefile in (project/".kilo/agents").glob("*.md"):
-                rolefile.write_text(rolefile.read_text(encoding="utf-8").replace("lab-a/glm-team","former/main").replace("lab-b/flash-team","former/vision"),encoding="utf-8")
+                rolefile.write_text(rolefile.read_text(encoding="utf-8").replace("lab-a/text-demo","former/main").replace("lab-b/vision-demo","former/vision"),encoding="utf-8")
         run(["node","-e","const h=require(process.argv[1]);h.prepareBridge(process.argv[2],process.argv[3]).then(s=>{if(s!=='added')process.exitCode=1})",str(installed/"host.cjs"),str(project),str(installed/"bridge.js")])
     regular={p.name:p.read_bytes() for p in (project/".kilo"/"agents").glob("*.md")}
     prefs=profile/"User";prefs.mkdir(exist_ok=True,parents=True)
-    (prefs/"settings.json").write_text(json.dumps({"workbench.startupEditor":"none","workbench.tips.enabled":False,"telemetry.telemetryLevel":"off","extensions.autoUpdate":False,"update.mode":"none","window.restoreWindows":"none","workbench.sideBar.location":"left"}))
+    (prefs/"settings.json").write_text(json.dumps({"files.simpleDialog.enable":True,"workbench.startupEditor":"none","workbench.tips.enabled":False,"telemetry.telemetryLevel":"off","extensions.autoUpdate":False,"update.mode":"none","window.restoreWindows":"none","workbench.sideBar.location":"left"}))
     dev=prep_shim()
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     args=[str(code),*dataflags,"--new-window","--disable-updates","--skip-welcome","--skip-release-notes","--disable-workspace-trust","--locale=zh-cn","--remote-debugging-address=127.0.0.1","--remote-debugging-port="+str(port),"--extensionDevelopmentPath="+str(dev),"--extensionTestsPath="+str(root/"check"/"vscode-run.cjs"),str(project)]
     with (box/"code.log").open("wb") as log:p=subprocess.Popen(args,env=env,cwd=project,stdout=log,stderr=log)
-    with (box/"inspect.log").open("wb") as log:inspect=subprocess.Popen(["node",str(root/"check"/"inspect-editor.mjs"),str(box),str(port),str(root/"evidence"),"fresh" if fresh else "rebind" if rebinding else "fleet" if fleet else "live"],env=env,stdout=log,stderr=log)
+    with (box/"inspect.log").open("wb") as log:inspect=subprocess.Popen(["node",str(root/"check"/"inspect-editor.mjs"),str(box),str(port),str(root/"evidence"),"desk" if desk else "fresh" if fresh else "rebind" if rebinding else "fleet" if fleet else "live"],env=env,stdout=log,stderr=log)
     deadline=time.monotonic()+185
     while time.monotonic()<deadline and inspect.poll() is None:
         if (box/"release").is_file():f.release_workers.set()
@@ -72,7 +76,7 @@ try:
         assert {p.name:p.read_bytes() for p in (project/".kilo"/"agents").glob("*.md")}==regular
     if fresh or rebinding:
         private=Path(env["LOCALAPPDATA"])/"TeamAgentStudio/personal-models-v1.json"
-        assert json.loads(private.read_bytes())=={"version":1,"lead":"lab-a/glm-team","vision":"lab-b/flash-team","effort":{"lead":"low","vision":"low" if fresh else "high"}}
+        assert json.loads(private.read_bytes())=={"version":1,"lead":"lab-a/text-demo","vision":"lab-b/vision-demo","effort":{"lead":"low","vision":"low" if fresh else "high"}}
     print("Packaged editor test PASS",("first-run" if fresh else "rebind" if rebinding else "live sessions"),flush=True)
 finally:
     f.release_workers.set()

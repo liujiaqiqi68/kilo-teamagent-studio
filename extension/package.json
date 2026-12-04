@@ -1,9 +1,9 @@
 {
   "name": "teamagent-studio",
   "displayName": "TeamAgent 协作舱",
-  "description": "在 VS Code 内查看本项目 Teamagent 主控和子代理的实时协作。",
+  "description": "查看 Kilo 团队分工，固定项目会话，并用本地文件指纹生成交接单。",
   "publisher": "teamagent-local",
-  "version": "1.3.1",
+  "version": "1.4.1",
   "engines": {
     "vscode": "^1.85.0"
   },

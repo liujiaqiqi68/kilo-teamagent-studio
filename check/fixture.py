@@ -24,7 +24,7 @@ import zlib
 
 KIT = Path(__file__).resolve().parents[1]
 OPENER = build_opener(ProxyHandler({}))
-ROUTES = {"A": ("lab-a", "glm-team"), "B": ("lab-b", "flash-team")}
+ROUTES = {"A": ("lab-a", "text-demo"), "B": ("lab-b", "vision-demo")}
 ROLES = {"web": "B", "vision": "B", "api": "A", "review": "A"}
 ROUNDS = 4
 def check(ok, message):

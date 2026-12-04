@@ -15,7 +15,13 @@ async function link(target){
   if(m.method==="Runtime.exceptionThrown")errors.push(m.params.exceptionDetails.text);
   if(m.id&&pending.has(m.id)){const [res,rej]=pending.get(m.id);pending.delete(m.id);m.error?rej(Error(m.error.message)):res(m.result)}
  };
- const send=(method,params={})=>new Promise((a,b)=>{const id=++i;pending.set(id,[a,b]);ws.send(JSON.stringify({id,method,params}))});
+ ws.onclose=()=>{contexts.clear();for(const [,reject] of pending.values())reject(Error("closed test view"));pending.clear()};
+ const send=(method,params={})=>new Promise((resolve,reject)=>{
+   if(ws.readyState!==WebSocket.OPEN){reject(Error("closed test view"));return}
+   const id=++i,timeout=setTimeout(()=>{pending.delete(id);reject(Error("CDP timeout "+method))},5000);
+   pending.set(id,[value=>{clearTimeout(timeout);resolve(value)},err=>{clearTimeout(timeout);reject(err)}]);
+   ws.send(JSON.stringify({id,method,params}));
+ });
  const evalAt=async(expr,id)=>(await send("Runtime.evaluate",{expression:expr,...(id?{contextId:id}:{}),returnByValue:true})).result?.value;
  await send("Runtime.enable");await send("Page.enable").catch(()=>{});
  return {target,ws,send,contexts,evalAt,errors};
@@ -24,12 +30,12 @@ const byTarget=new Map();
 async function connect(){
  const targets=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
  for(const t of targets.filter(t=>t.webSocketDebuggerUrl&&["page","iframe","webview"].includes(t.type))){
-  if(!byTarget.has(t.id)){const l=await link(t).catch(()=>null);if(l){byTarget.set(t.id,l);links.push(l)}}
+  if(byTarget.get(t.id)?.ws.readyState!==WebSocket.OPEN){const l=await link(t).catch(()=>null);if(l){byTarget.set(t.id,l);links.push(l)}}
  }
 }
 async function wait(f,ms=75000){const end=Date.now()+ms;let e;while(Date.now()<end){try{const a=await f();if(a)return a}catch(err){e=err}await pause(280)}throw Error("Timed out. "+(e?.message||""))}
 async function context(expr){
- await connect();for(const l of links){for(const [id,v] of l.contexts){
+ await connect();for(const l of links){if(l.ws.readyState!==WebSocket.OPEN)continue;for(const [id,v] of l.contexts){
   if(v.auxData?.isDefault===false)continue;
   try{if(await l.evalAt(expr,id))return {l,id,read:e=>l.evalAt(e,id)}}catch{}
  }}return null;
@@ -44,7 +50,33 @@ async function shot(l,file){
  const s=await l.send("Page.captureScreenshot",{format:"png",fromSurface:true});
  await fs.writeFile(path.join(out,file),Buffer.from(s.data,"base64"));
 }
+async function inspectUpgrade(mode,version){
+  await wait(()=>exists("view-"+version+".ready"),80000);
+  const id=JSON.parse(await fs.readFile(path.join(box,"retained-session.json"),"utf8")).id;
+  const main=await wait(()=>context("!!document.querySelector('.monaco-workbench')"));
+  const board=await wait(()=>context("document.querySelector('#project')?.textContent==='升级前保留的示例任务'"));
+  if(mode==="upgrade-seed"){
+    await board.read("(()=>{const s=document.querySelector('#rootSelect');s.value="+JSON.stringify(id)+";s.dispatchEvent(new Event('change'))})()");
+    await wait(()=>board.read("document.querySelector('#caption').textContent.includes('已固定')"));
+    await board.read("document.querySelector('#files').click()");
+    await wait(()=>main.read("!!document.querySelector('.quick-input-widget input:focus')"),15000);
+    await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+    await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65});
+    await main.l.send("Input.insertText",{text:path.join(box,"示例 项目","upgraded.csv")});
+    await pause(420);
+    await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await wait(()=>board.read("document.querySelector('#files').textContent.includes('1')"),15000);
+  }else{
+    await wait(()=>board.read("document.querySelector('#rootSelect').value==="+JSON.stringify(id)+" && document.querySelector('#files').textContent.includes('1')"));
+    await shot(main.l,"升级后-原会话与文件登记.png");
+    await board.read("document.querySelector('#handoff').click()");
+    await wait(()=>exists("old-baseline-confirmed"),13000);
+  }
+  await fs.writeFile(path.join(box,"view-"+version+".done"),"yes");
+}
 try{
+ if(process.argv[5]?.startsWith("upgrade-")){await inspectUpgrade(process.argv[5],process.argv[6])}else{
  await wait(()=>exists("editor.open"));await note("tab opened");
  const main=await wait(()=>context("!!document.querySelector('.monaco-workbench')"));
  const button=await wait(()=>main.read("Array.from(document.querySelectorAll('.statusbar-item')).some(n=>n.textContent.includes('协作舱'))"));
@@ -63,7 +95,7 @@ try{
    }
    await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget .monaco-list-row')].filter(r=>r.offsetHeight>0 && r.innerText.includes('我的助手')).length>=2"));
    if(!fresh){
-     await pick("lab-a/glm-team","1/2");
+     await pick("lab-a/text-demo","1/2");
      await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('2/2'))"));
      await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
      await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
@@ -72,7 +104,7 @@ try{
      await startSelect();await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('1/2'))"));
      await shot(main.l,"同事选择模型-实测.png");
    }
-   await pick("lab-a/glm-team","1/2");await pick("lab-b/flash-team","2/2");
+   await pick("lab-a/text-demo","1/2");await pick("lab-b/vision-demo","2/2");
    await wait(()=>main.read("[...document.querySelectorAll('.quick-input-widget')].some(w=>w.offsetHeight&&w.innerText.includes('团队思考档位'))"));
    assert(!await exists("local/TeamAgentStudio/personal-models-v1.json"),"model choices committed before completing effort");
    if(fresh)await shot(main.l,"首次选择档位-实测.png");
@@ -84,8 +116,41 @@ try{
      await pick("两组分别选","团队思考档位");await pick("low","1/2");await pick("high","2/2");
      await wait(async()=>JSON.parse(await fs.readFile(path.join(box,"local/TeamAgentStudio/personal-models-v1.json"),"utf8")).effort?.vision==="high");
    }
-   await wait(()=>exists("team-demo/.kilo/agents/teamagent.md"));await wait(()=>exists("team-demo/.kilo/teamagent-studio/view.js"));
+   await wait(()=>exists("team-demo/.kilo/agents/teamagent.md"));await wait(()=>exists("team-demo/.kilo/teamagent-studio/view-v3.js"));
    await fs.writeFile(path.join(box,"inspected"),"pass");console.log("First-run model picker PASS");
+ }else if(process.argv[5]==="desk"){
+   await wait(()=>b.read("document.querySelector('#source')?.textContent==='本机已连接 · 等待派单'"),70000);
+   await fs.writeFile(path.join(box,"start.job"),"start");
+   await wait(()=>b.read("document.querySelector('#rootSelect').options.length===3 && Number(document.querySelector('#working').textContent)>0"),35000);
+   const select=await b.read("(()=>{const s=document.querySelector('#rootSelect');const v=[...s.options].find(o=>o.textContent.includes('示例交接')).value;s.value=v;s.dispatchEvent(new Event('change'));return v})()");
+   await wait(()=>b.read("document.querySelector('#project').textContent.includes('示例交接') && document.querySelector('#observed').textContent==='0'"));
+   await fs.writeFile(path.join(box,"release"),"yes");
+   await wait(()=>exists("driver.done"));
+   await shot(main.l,"固定会话-窗口实测.png");
+   await b.read("document.querySelector('#files').click()");
+   await wait(()=>main.read("!!document.querySelector('.quick-input-widget input:focus')"),15000);
+   await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+   await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65});
+   await main.l.send("Input.insertText",{text:path.join(box,"team-demo","review.csv")});
+   await pause(450);
+   await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+   await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+   await wait(()=>b.read("document.querySelector('#files').textContent.includes('1')"),14000);
+   await fs.writeFile(path.join(box,"team-demo","review.csv"),"v2,updated");
+   await b.read("document.querySelector('#handoff').click()");
+   await wait(()=>exists("actual-handoff.md"),14000);
+   const actual=await fs.readFile(path.join(box,"actual-handoff.md"),"utf8");
+   assert(actual.includes("归档 · 示例交接")&&actual.includes("已变更")&&actual.includes("review.csv")&&!actual.includes("示例站点")&&actual.includes("0 个子会话"),"mixed handoff");
+   await fs.writeFile(path.join(out,"编辑器导出的合成交接单.md"),actual);
+   await fs.writeFile(path.join(box,"reopen-board"),"go");
+   await wait(()=>exists("reopen-done"),15000);
+   await note("board reopened");
+   const renewed=await wait(()=>context("document.querySelector('#rootSelect')?.value==="+JSON.stringify(select)+" && document.querySelector('#files')?.textContent.includes('1')"));
+   await note("pinned root persisted");
+   await renewed.read("const sw=document.querySelector('#rootSelect');sw.value='';sw.dispatchEvent(new Event('change'))");
+   await wait(()=>renewed.read("document.querySelector('#project').textContent.includes('示例站点') && document.querySelector('#observed').textContent==='7'"));
+   await fs.writeFile(path.join(out,"editor-session-desk.json"),JSON.stringify({status:"PASS",real_installed_VSIX:true,two_native_roots:true,dropdown_pinned:true,other_team_finished_without_switch:true,real_file_picker:true,one_click_editable_markdown:true,changed_file_reported:true,no_cross_session_records:true,restored_pin_and_receipt_after_panel_reopen:true,auto_follow_restored:true,provider:"loopback fixture"},null,2));
+   await fs.writeFile(path.join(box,"inspected"),"pass");console.log("New session desk editor integration PASS");
  }else{
  await wait(()=>b.read("document.querySelector('#source')?.textContent==='本机已连接 · 等待派单'"),70000);
  await fs.writeFile(path.join(box,"start.job"),"start");
@@ -125,5 +190,5 @@ try{
  await fs.writeFile(path.join(out,fleet?"editor-fleet.json":"editor-smoke.json"),JSON.stringify(result,null,2));
  await fs.writeFile(path.join(box,"inspected"),"pass");console.log("Editor integration PASS");
  }
-}finally{for(const l of links)l.ws.close()}
+}}finally{for(const l of links)l.ws.close()}
 

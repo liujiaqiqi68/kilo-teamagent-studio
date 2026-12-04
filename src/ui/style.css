@@ -19,3 +19,18 @@
 #myModels,#myEffort{padding:5px 10px;background:#142337;border:1px solid #456078;color:#dbeaf4;border-radius:8px;font:600 12px system-ui;cursor:pointer;white-space:nowrap}#myModels[hidden],#myEffort[hidden]{display:none}#myModels:hover,#myEffort:hover{border-color:#89d5b6;color:#aff0d6}.topRight{flex-wrap:wrap;justify-content:flex-end;row-gap:4px}@media(max-width:425px){.identity{gap:6px}.topInner{padding-left:9px;padding-right:9px}.topRight{gap:5px}.identity .word{display:none}}
 
 @media(max-width:480px){.top .topInner{gap:6px}.top .topRight{gap:4px}.top .word{display:none}#myModels,#myEffort{padding:4px 6px;font-size:11px}}@media(max-width:345px){.topInner{flex-wrap:wrap}}
+
+.sessionTools {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:-2px 0 18px;padding:11px 14px;border:1px solid #315365;border-radius:10px;background:#112634;color:#dfeff3}
+.sessionTools[hidden] {display:none}
+.sessionPick {display:flex;align-items:center;gap:9px;min-width:0;max-width:100%;flex:1 1 270px}
+.sessionPick span {font-size:12px;white-space:nowrap;color:#adc6ce}
+.sessionPick select {background:#10212e;color:#d9efed;border:1px solid #477080;border-radius:6px;padding:5px 6px;font:inherit;font-size:12px;min-width:0;max-width:100%;width:100%}
+.deskActions {display:flex;gap:8px;flex-wrap:wrap}
+.deskActions button {font:inherit;font-size:12px;line-height:19px;padding:3px 9px;border:1px solid #446775;border-radius:6px;background:#142b39;color:#dcf0ef;cursor:pointer}
+.deskActions #handoff {border-color:#57887c;background:#173831;color:#b4f4db}
+.deskActions button:disabled,.sessionPick select:disabled {opacity:.5;cursor:default}
+.sessionTools :focus-visible {outline:2px solid #95efdb;outline-offset:2px}
+@media(max-width:550px){.sessionTools{gap:8px;margin-bottom:10px}.sessionPick{flex-basis:100%}}
+
+.deskActions #attentionRoot {color:#ffe3ad;border-color:#a98141;background:#342b20}
+.deskActions [hidden] {display:none}

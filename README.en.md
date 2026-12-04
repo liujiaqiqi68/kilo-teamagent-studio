@@ -1,27 +1,27 @@
 # TeamAgent Studio
 
-TeamAgent Studio is a Windows VS Code extension for Kilo Code. Give the Teamagent mode a goal and watch Kilo delegate work to role-specific agents. The live dashboard shows each agent's task, model, progress, and requests for your input.
+A Windows VS Code extension for following Kilo's multi-agent work. Pin a team session, find the teammate waiting for input, and generate an editable handoff with task status and local file checksums.
 
-[中文说明](README.md) · **[Download the latest release](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/latest)** · [MIT license](LICENSE)
+**[Download the 1.4.1 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/SHA256SUMS.txt) · [中文说明](README.md)
 
-![A live team working on a synthetic demo project](assets/crew.png)
+![A pinned team session, a pending request in another session, and a roster of subagents](assets/crew.png)
 
-## Quick start
+*The preview uses fictional tasks.*
 
-1. Set up the models you want to use in Kilo Code. Download the VSIX from Releases and drop it into the VS Code **Extensions** view. You can also select **… → Install from VSIX…**.
-2. Open a local project folder and click **协作舱** in the status bar. Use **配置团队** for a new project or **首次设置** for a team that already exists.
-3. Select the model for the lead, backend and review roles, then the model for the frontend and vision roles. The groups can use the same model. Choose a shared reasoning effort, use each model's default, or pick a different effort for each group.
-4. Once current work finishes, reload the window and start a new Kilo session in **Teamagent** mode. Describe the goal in ordinary language. Click an avatar in the dashboard to inspect its work.
+## Install or upgrade
 
-Team definitions and local plugins live in the project. Model references and reasoning defaults are saved per Windows user, so the same project can use different model combinations for different people. Credentials remain managed by Kilo. The dashboard runs locally. Model inference still needs access to the provider configured in Kilo.
+1. Configure a working model provider in Kilo Code on Windows. In VS Code, press `Ctrl+Shift+X` and choose **… → Install from VSIX…**. If you downloaded the offline ZIP, unzip it first.
+2. When current jobs finish, reload the window and open your project folder. Select **协作舱** in the status bar. For a new project, select **配置团队** to choose models and reasoning effort.
+3. Select **Teamagent** in a new Kilo session and describe your task. Use **查看会话** to pin a particular task or return to automatic following.
 
-## Development
+Version 1.3.1 can upgrade directly to 1.4.1. Existing team roles, personal model choices and reasoning settings carry over. Search for `@installed TeamAgent` in Extensions to check your installed version.
 
-Build with Python 3.11 or later:
+## Hand off a task
 
-```shell
-python src/build.py
-```
+Open the relevant session when a teammate needs approval or an answer. Select **登记文件** to register a local deliverable. Then select **生成交接单** to open a Markdown draft with pending work and files that are unchanged, modified or missing. Each child task includes its role and session ID. Checksums establish whether the bytes changed. Use your project's acceptance criteria to check the content.
 
-The VSIX, portable ZIP, and SHA-256 manifest appear in `dist/`. The Windows integration tests use the official Kilo 7.8.25 and 7.8.32 runtimes and loopback model fixtures. They exercise role routing, per-user reasoning effort, the real VS Code webview, and a 50-child task tree. See the [test commands](docs/testing.md).
+## Local integration
 
+The extension registers project plugins in trusted local workspaces and reads session status over loopback. Kilo manages credentials and model requests. File hashing runs locally. The VSIX installs offline, while running model-backed tasks requires access to your configured provider.
+
+Run `python src/build.py` with Python 3.11 or later to produce the VSIX, offline ZIP and checksums in `dist/`. Compatibility has been exercised on Windows with Kilo 7.8.25 and 7.8.32. [Test instructions](docs/testing.md) · [MIT license](LICENSE)

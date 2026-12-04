@@ -1,25 +1,44 @@
-# 构建与验收
+# 构建与复核
 
-在 Windows 仓库根目录运行 `python src/build.py`，安装包生成在 `dist/`。构建使用 Python 3.11+ 标准库。运行时使用 VS Code 和 Kilo 自带的组件。
-
-## 轻量回归
-
-开发测试需要 Node.js 22+。运行下面两个命令可以核对项目配置冲突处理、个人模型档位的保存和恢复、共同档位的交集及界面清单的数据范围。
-
-```shell
-node check/host-check.cjs
-node check/effort-regression.cjs
-```
-
-## 真实编辑器与双用户回归
-
-准备 VS Code、官方 Kilo 7.8.32 Windows 扩展，以及 7.8.25、7.8.32 两个版本的 Windows 运行时。运行时可以用 `python check/fetch-pinned.py 7.8.25` 和 `python check/fetch-pinned.py 7.8.32` 从上游 Releases 获取并校验。官方扩展见 [Kilo 7.8.32 Release](https://github.com/Kilo-Org/kilocode/releases/tag/v7.8.32)。
-
-将示例里的四个路径替换成本机对应文件：
+在 Windows 仓库根目录运行以下命令。构建只用 Python 3.11+ 标准库，测试另需 Node.js，发布验证使用 Node.js 24。
 
 ```powershell
-python check/verify_release.py "C:\path\to\Code.exe" "C:\path\to\kilo-7.8.32.vsix" "C:\path\to\7.8.25\kilo.exe" "C:\path\to\7.8.32\kilo.exe"
+python src/build.py
+Get-FileHash .\dist\TeamAgent-Studio-1.4.1.vsix -Algorithm SHA256
 ```
 
-测试在临时用户目录里安装 VSIX、打开单独的 VS Code 窗口，并启动两个回环地址上的模拟模型服务。模型回复由测试夹具产生。Kilo 运行时、工具调用、会话、权限事件和编辑器面板均为真实组件。输出记录与截图保存在 `evidence/`。这些测试验证任务分派和显示链路，模型能力、生产网关支持的档位及并发表现需要在对应环境实测。
+预期的哈希见 [Releases 校验清单](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/SHA256SUMS.txt)。
 
+## 快速检查
+
+这些检查在临时工作区生成虚构的会话、文件和配置。结果保存在 Git 忽略的 `evidence/` 目录。
+
+```powershell
+New-Item -ItemType Directory -Force evidence | Out-Null
+node check/host-check.cjs
+node check/effort-regression.cjs
+node check/handoff-check.cjs
+node check/panel-state-check.cjs
+node check/profile-encoding-check.cjs
+node check/installer-upgrade.cjs
+```
+
+下面的命令启动临时 Chrome，用已构建的面板和固定示例数据生成桌面与窄屏图。README 的预览图取自 `evidence/panel-preview.png`。
+
+```powershell
+node check/narrow.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" --preview
+```
+
+## 使用真实 Kilo 和 VS Code
+
+准备 VS Code、[Kilo 7.8.32 Windows VSIX](https://github.com/Kilo-Org/kilocode/releases/tag/v7.8.32) 以及两个版本的 Windows 运行时。`python check/fetch-pinned.py 7.8.25` 和 `python check/fetch-pinned.py 7.8.32` 可下载测试运行时、校验上游发布摘要并打印路径。旧版安装包可从 [TeamAgent Studio 1.3.1](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/tag/v1.3.1) 获取。
+
+在下列命令中填入文件路径。测试会打开隔离的 VS Code 窗口，在本机回环端口运行模拟模型服务。
+
+```powershell
+python check/verify_release.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<7.8.25 kilo.exe>" "<7.8.32 kilo.exe>" "<TeamAgent 1.3.1 VSIX>"
+python check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.3.1 VSIX>" ".\dist\TeamAgent-Studio-1.4.1.vsix"
+python check/multiruntime/verify-cases.py --source . --kilo "<7.8.32 kilo.exe>"
+```
+
+第一条覆盖实际编辑器面板、两个模型提供商、不同用户的模型与档位、50 个子会话、待批准请求与重连。第二条用同一份 VS Code 配置验证已安装版本的升级。第三条用两个 Kilo 实例检验跨会话请求、正常切换和新增的下一级任务。网关可用性、模型表现和并发上限需在对应环境中验证。

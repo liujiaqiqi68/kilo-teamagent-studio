@@ -1,42 +1,29 @@
 # TeamAgent Studio · 协作舱
 
-给 Kilo 一个目标，把任务分给不同岗位的子代理，然后在 VS Code 里看到谁在执行、谁已完成、哪一步需要你处理。TeamAgent Studio 是面向 Windows 的 Kilo Code 社区扩展，提供团队模式、个人模型选择和本地实时看板。
+在 Windows 的 VS Code 里查看 Kilo 主控和子代理的工作。可以固定一个会话，找到正在等你答复的队员，再把进度和交付文件的版本整理成一份可编辑的交接单。
 
-A local multi-agent dashboard for Kilo Code in VS Code, with per-user model choices and reasoning effort.
+**[下载 1.4.1 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/SHA256SUMS.txt) · [English](README.en.md)
 
-**[下载 VSIX 或离线安装包](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/latest)** · [第一次使用](docs/quickstart.md) · [English](README.en.md) · [MIT 许可证](LICENSE)
+![协作舱显示一个固定会话、另一项任务的待处理提示和队员进度](assets/crew.png)
 
-![协作舱中的示例团队任务](assets/crew.png)
+*界面使用虚构任务演示。*
 
-*本地合成任务演示。每个队员的状态来自 Kilo 子会话。*
+## 安装和升级
 
-## 开始使用
+1. 在 Windows 上打开 VS Code，在 Kilo Code 中配好可用的模型。按 `Ctrl+Shift+X`，在扩展面板右上角选 **… → 从 VSIX 安装…**。下载的是 ZIP 时先解压，再选择里面的 VSIX。
+2. 等手头任务结束，重载窗口并打开项目文件夹。点左下角 **协作舱**。新项目点 **配置团队**，从自己的 Kilo 配置中选择主控模型、看图模型和思考档位。
+3. 在新的 Kilo 会话选择 **Teamagent** 并发任务。多项工作并行时，在 **查看会话** 选定一项；选回 **自动跟随活跃任务** 即可恢复自动切换。
 
-1. 在同一台 Windows 电脑上安装 VS Code 和 Kilo Code，并在 Kilo 里配好要用的模型。
-2. 从 Releases 下载 `.vsix`，拖到 VS Code 左侧「扩展」列表，或点「… → 从 VSIX 安装…」并选择文件。
-3. 打开项目文件夹，点左下角 **协作舱**。新项目点 **配置团队**，已有团队点 **首次设置**。选择自己的模型和档位，重载后新开 Kilo 会话，切换到 **Teamagent** 并发送任务。
+1.3.1 用户可直接安装 1.4.1，已有岗位、个人模型和档位可继续使用。扩展面板搜索 `@installed TeamAgent` 可核对版本。[详细使用说明](docs/quickstart.md)
 
-下载 ZIP 后可以带入离线环境安装。模型调用沿用 Kilo 已配置并可访问的网关。
+## 交接工作
 
-## 协作时能看到什么
+- 另一项团队任务出现待批准或待答复的请求时，面板会显示定位按钮。点队员头像查看任务、模型和进度，回到对应的 Kilo 会话处理请求。
+- 点 **登记文件** 选择本项目的交付物。以后点 **生成交接单**，会重新计算 SHA-256，标出哪些文件维持登记版本、哪些已变化或缺失。文件内容的业务正确性需要相应的测试或人工复核。
+- 交接单在 VS Code 中打开，可直接编辑、保存。子任务附有岗位和会话 ID，便于区分同名任务。
 
-- 主控、前端、后端、看图和复核队员的任务、实际使用的模型及结束状态。新增岗位会自动获得头像。
-- 子任务多时按岗位或状态分组。点「看全员」可以逐个查看，遇到权限请求时能看到是哪位队员在等待。
-- 同一项目的每位使用者都可以保存自己的模型组合和思考档位。也支持两组共用同一个模型。
+## 本机运行与开发
 
-## 本机配置
+协作舱在已信任的本机工作区登记项目插件，通过本机回环连接取得会话状态。模型请求和 API 凭据由 Kilo 管理。已登记文件在本机计算摘要。安装可离线完成，执行模型任务仍需能够访问所选模型服务。
 
-在已信任的本地项目启用时，扩展在 `.kilo/` 内登记团队角色和本地插件，并在项目根配置中注册插件。遇到同名自定义文件时会提示核对。模型标识和档位保存在 Windows 用户自己的 `%LOCALAPPDATA%\TeamAgentStudio\personal-models-v1.json` 中，接口密钥继续由 Kilo 管理。看板与 Kilo 插件在本机通信。
-
-## 从源码构建
-
-Python 3.11+ 可使用标准库完成打包。在仓库根目录运行：
-
-```shell
-python src/build.py
-```
-
-在 `dist/` 获取 VSIX、离线 ZIP 和 `SHA256SUMS.txt`。完整验收使用官方 Windows Kilo 7.8.25、7.8.32 和两个本机模拟模型服务，覆盖多用户路由、实际请求档位、50 个子会话、重连及只读失败项补验。[复现测试](docs/testing.md)
-
-Licensed under the [MIT License](LICENSE).
-
+用 Python 3.11 或更新版本在仓库根目录运行 `python src/build.py`，即可在 `dist/` 得到 VSIX、离线 ZIP 和校验清单。Windows 上已验证 Kilo 7.8.25 和 7.8.32。[构建与测试](docs/testing.md) · [MIT 许可证](LICENSE)

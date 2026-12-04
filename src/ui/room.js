@@ -22,13 +22,49 @@ function routeText(item,config){
  return config?.model?"项目配置 "+config.model+" · "+(config.variant||"默认档位"):"尚无模型记录";
 }
 function childLabel(x){return x.title||"子任务 "+String(x.id).slice(-6)}
+const selectRoot=byId("rootSelect"),filesButton=byId("files"),handoffButton=byId("handoff");
+let menuSignature="",pendingWatch=null,attentionID="";
+const attentionButton=byId("attentionRoot");
+function fileCount(n){filesButton.textContent=n?"交付文件 · "+n:"登记文件"}
+function deskView(s){
+ const roots=Array.isArray(s.roots)?s.roots:[];
+ const section=byId("sessionTools");
+ section.hidden=!roots.length&&!s.watch;
+ if(section.hidden)return;
+ if(pendingWatch!==null&&pendingWatch===s.watch)pendingWatch=null;
+ const locked=pendingWatch!==null||s.connection!=="ready"||!s.root;
+ filesButton.disabled=locked;handoffButton.disabled=locked;
+ fileCount(s.fileCount||0);
+ const blocked=roots.filter(r=>r.attention>0&&r.id!==s.root?.id);
+ attentionID=blocked[0]?.id||"";
+ attentionButton.hidden=!attentionID;
+ attentionButton.disabled=s.connection==="stale"||s.connection==="offline"||pendingWatch!==null;
+ if(attentionID){attentionButton.textContent=blocked.length+" 项任务等你处理";attentionButton.title="查看 "+(blocked[0].title||"待处理会话")}
+ byId("sessionCount").textContent="查看会话 · "+roots.length;
+ const wanted=pendingWatch??s.watch??"";
+ const opts=[["","自动跟随活跃任务"],...roots.map(r=>[r.id,(r.title||"未命名任务")+" · "+(captions[r.state]||"待核对")+(r.attention?" · 待处理 "+r.attention:"")+" · "+r.id.slice(-6)])];
+ if(wanted&&!opts.some(([id])=>id===wanted))opts.push([wanted,"已固定 · 暂不可用 · "+wanted.slice(-6)]);
+ const sig=JSON.stringify(opts);
+ if(sig!==menuSignature){selectRoot.replaceChildren(...opts.map(([v,t])=>new Option(t,v)));menuSignature=sig}
+ selectRoot.value=wanted;
+ selectRoot.disabled=s.connection==="stale"||s.connection==="offline";
+}
+selectRoot.onchange=()=>{
+ pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;
+ byId("source").dataset.kind="pending";byId("source").textContent="正在切换";
+ byId("caption").textContent="正在切换，等待所选会话的本机进度。";
+ api.postMessage({type:"pin",id:pendingWatch});
+};
+attentionButton.onclick=()=>{if(attentionID){selectRoot.value=attentionID;selectRoot.onchange()}};
+filesButton.onclick=()=>{if(current?.root&&!filesButton.disabled)api.postMessage({type:"files",id:current.root.id})};
+handoffButton.onclick=()=>{if(current?.root&&!handoffButton.disabled)api.postMessage({type:"handoff",id:current.root.id})};
 function present(s){
- current=s;const list=Array.isArray(s.children)?s.children:[];s.children=list;
+ current=s;deskView(s);const list=Array.isArray(s.children)?s.children:[];s.children=list;
  const healthy=["ready","waiting","stale"].includes(s.connection),root=s.root;
  const source=byId("source");source.dataset.kind=s.connection;
  source.textContent=s.connection==="stale"?"上次读数 · 正在重连":s.connection==="ready"?"本机实时":s.connection==="waiting"?"本机已连接 · 等待派单":"连接中断";
  byId("project").textContent=root?(root.title||"TeamAgent 协作任务"):s.connection==="waiting"?"等待团队派单":"等待连接 Kilo";
- byId("caption").textContent=s.hint||"自动跟随本项目的团队会话，进度来自本机 Kilo。";
+ byId("caption").textContent=s.hint||(s.watch?"已固定此会话，其他任务更新时继续显示这一项。":"自动跟随本项目的活跃团队会话。");
  byId("observed").textContent=healthy?list.length:"—";
  const busyCount=list.filter(x=>x.state==="busy").length;
  if(root){if(root.id!==followedSession){followedSession=root.id;sampledPeak=0;detailFilter=null}sampledPeak=Math.max(sampledPeak,busyCount)}
@@ -104,8 +140,10 @@ function showNotice(title,detail,reload=false,setup=false){
 window.addEventListener("message",event=>{
  const msg=event.data;
  if(!msg||typeof msg!=="object")return;
+ if(msg.type==="file-count"&&current?.root?.id===msg.id){current.fileCount=msg.count;fileCount(msg.count);return}
  if(msg.type==="profile"){profileAllowed=msg.available===true;hasPersonal=!!msg.pair;modelButton.textContent=hasPersonal?"我的模型":"首次设置";effortButton.title="更改本人全队或分组思考档位";modelButton.hidden=!profileAllowed||!setupButton.hidden;effortButton.hidden=modelButton.hidden||!hasPersonal;modelButton.title=msg.pair?"主控 "+msg.pair.lead+" · 看图 "+msg.pair.vision:"选择自己在 Kilo 使用的两个模型";return}
  if(msg.type==="status"&&msg.snapshot?.mode==="live"&&Array.isArray(msg.snapshot.children)){
+   if(pendingWatch!==null&&msg.snapshot.watch!==pendingWatch)return;
    reloadButton.hidden=true;setupButton.hidden=true;modelButton.hidden=!profileAllowed;effortButton.hidden=modelButton.hidden||!hasPersonal;
    if(["waiting","ready"].includes(msg.snapshot.connection)){lastGood=msg.snapshot;present(msg.snapshot)}
    else if(lastGood)present({...lastGood,connection:"stale",hint:msg.snapshot.hint||"正在重连，保留上次收到的进度。"});

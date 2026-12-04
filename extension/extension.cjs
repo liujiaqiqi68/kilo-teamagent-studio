@@ -3,8 +3,10 @@ const vscode=require("vscode"),path=require("node:path"),fs=require("node:fs/pro
 const {hasTeam,prepareBridge,openFeed}=require("./host.cjs");
 const {catalogFor,createTeam}=require("./team.cjs");
 const {routeOK,groupOf,SLOTS}=require("./personal.cjs");
-const {readProfile,saveProfile}=require("./effort.cjs");
+const {saveProfile}=require("./effort.cjs");
+const {prepareUserProfile,readUserProfile}=require("./profile-encoding.cjs");
 const {chooseEffort,describe}=require("./effort-picker.cjs");
+const {sessionDesk}=require("./session-desk.cjs");
 const panels=new Map(),installing=new Map();let status;
 const guid=()=>crypto.randomBytes(18).toString("base64url");
 function prepare(root,base){
@@ -14,9 +16,10 @@ function prepare(root,base){
 const setupHints={
   starting:["连接本项目","正在等 Kilo 提供团队进度。首次启用时，请先打开 Kilo 侧栏。"],
   startup:["等 Kilo 接入","先打开 Kilo 侧栏。如果它已在运行，等当前任务结束后，点下面的按钮重载一次。"],
+  "switch-wait":["正在切换会话","等待本机 Kilo 返回所选会话的最新进度。"],
   lost:["等待 Kilo 恢复","Kilo 的状态更新暂时中断，恢复后会自动继续显示。"],
-  conflict:["需要核对本项目插件","项目中已有同名或链接文件。请维护者核对 .kilo/teamagent-studio 下的 view.js、personal.cjs 和 effort.cjs。"],
-  "config-full":["项目的配置入口都已使用","请维护者核对项目根配置的 plugin 数组，登记 ./.kilo/teamagent-studio/ 下的 view.js、personal.cjs、effort.cjs。"],
+  conflict:["需要核对本项目插件","项目中已有同名或链接文件。请维护者核对 .kilo/teamagent-studio 下的 view-v3.js、personal.cjs、effort.cjs 及 .kilo/plugins 中同名的转发文件。"],
+  "config-full":["项目插件登记需要核对","请项目维护者检查 .kilo/plugins 的可写性和项目 Kilo 配置中的 plugin 列表。"],
   denied:["无法登记状态插件","当前项目或本机临时目录无法写入，请检查该项目的文件权限。"],
   trust:["等待工作区信任","请在 VS Code 中核对当前工作区的信任状态。"],
   missing:["这份项目还没有团队","点「配置团队」，从自己的 Kilo 选择模型和思考档位。下次打开就能直接派单。"],
@@ -82,6 +85,7 @@ async function openPanel(context,choose=""){
   const panel=vscode.window.createWebviewPanel("teamagentStudio.room","协作舱 · "+folder.name,vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[]});
   const entry={panel,feed:null,closed:false,last:null,pair:null,settingUp:false};panels.set(root,entry);
   const allowed=()=>vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32";
+  const desk=sessionDesk(root,context.workspaceState,entry,allowed);
   const sendPrefs=()=>{if(!entry.closed)void panel.webview.postMessage({type:"profile",available:allowed(),pair:entry.pair})};
   entry.editSettings=kind=>changeSettings(kind);
   function deliver(msg){if(entry.closed)return;entry.last=msg;void panel.webview.postMessage(msg)}
@@ -89,6 +93,10 @@ async function openPanel(context,choose=""){
   panel.onDidDispose(()=>{entry.closed=true;panels.delete(root);if(entry.feed)void entry.feed.close()});
   panel.webview.onDidReceiveMessage(msg=>{
     if(entry.closed||!msg||typeof msg!=="object")return;
+    if(["pin","files","handoff"].includes(msg.type)){
+      void desk.action(msg).catch(()=>{if(!entry.closed)vscode.window.showErrorMessage("本次会话操作未完成。请核对项目路径与当前会话后重试。")});
+      return;
+    }
     if(msg.type==="ready"){sendPrefs();if(entry.last)void panel.webview.postMessage(entry.last);return}
     if(msg.type==="setup"&&entry.last?.reason==="missing"){void changeSettings("setup");return}
     if(msg.type==="models"||msg.type==="effort"){void changeSettings(msg.type);return}
@@ -98,7 +106,11 @@ async function openPanel(context,choose=""){
     const templ=await fs.readFile(path.join(context.extensionPath,"board.html"),"utf8");
     if(entry.closed)return;
     panel.webview.html=templ.replaceAll("__SCRIPT_NONCE__",guid());
-    if(allowed())entry.pair=await readProfile();sendPrefs();
+    if(allowed()){
+      try{entry.pair=await readUserProfile()}
+      catch{void vscode.window.showWarningMessage("个人模型配置暂不可读。请检查本机 TeamAgentStudio 下的 personal-models-v1.json 的格式与文件权限。")}
+    }
+    sendPrefs();
     await connect();if(choose)await changeSettings(choose);
   }catch{if(!entry.closed)hint("denied")}
   async function changeSettings(kind){
@@ -107,7 +119,7 @@ async function openPanel(context,choose=""){
     entry.settingUp=true;
     try{
       const existing=await hasTeam(root);
-      const previous=await readProfile();
+      const previous=await readUserProfile();
       const available=await availableModels(root);
       if(entry.closed)return;
       const listed=new Set(available.map(m=>m.route));
@@ -148,13 +160,15 @@ async function openPanel(context,choose=""){
     if(["conflict","config-full","no-team"].includes(setup)){hint(setup==="no-team"?"missing":setup);return}
     hint("starting");
     const feed=await openFeed(root,{
-      onState:s=>deliver({type:"status",snapshot:displayRoutes(s,entry.pair)}),
-      onWaiting:r=>hint(r,r==="startup")
+      selection:desk.selection(),
+      onState:s=>{desk.observe(s);deliver({type:"status",snapshot:{...displayRoutes(s,entry.pair),fileCount:s.root?desk.count(s.root.id):0}})},
+      onWaiting:r=>{desk.observe(null);hint(r,r==="startup")}
     });
     if(entry.closed)await feed.close();else entry.feed=feed;
   }
 }
 function activate(context){
+  if(vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32")void prepareUserProfile().catch(()=>{});
   status=vscode.window.createStatusBarItem("teamagentStudio.open",vscode.StatusBarAlignment.Left,110);
   status.text="$(organization) 协作舱";status.name="TeamAgent 协作舱";status.tooltip="打开本项目的 TeamAgent 协作舱";status.command="teamagentStudio.open";
   status.show();context.subscriptions.push(status,vscode.commands.registerCommand("teamagentStudio.open",()=>openPanel(context)),vscode.commands.registerCommand("teamagentStudio.models",()=>openPanel(context,"models")),vscode.commands.registerCommand("teamagentStudio.effort",()=>openPanel(context,"effort")));

@@ -9,9 +9,11 @@ python=[sys.executable,"-B","-X","utf8"]
 def run(args):
     subprocess.run(list(map(str,args)),check=True,timeout=380,cwd=root)
 def desktop():
-    for flag in (["--fresh"],["--rebind"],[],["--fleet"]):
+    for flag in (["--desk"],["--fresh"],["--rebind"],[],["--fleet"]):
         run(python+[check/"editor.py",code,kilo_vsix]+flag)
 def native():
+    if len(sys.argv)>5:
+        for version in (kilo25,kilo32):run(python+[check/"session-roots.py",version,sys.argv[5]])
     run(python+[check/"two_colleagues.py",kilo25,kilo32])
     run(python+[check/"recovery.py",kilo32])
     run(python+[check/"protected.py",kilo25,49])
@@ -37,6 +39,7 @@ with ZipFile(vsix) as z:
     mapping={"extension/LICENSE.txt":root/"LICENSE","extension/README.md":root/"docs/quickstart.md"}
     for name in z.namelist():
         if name.startswith("extension/"):assert z.read(name)==mapping.get(name,root/name).read_bytes()
+run(["node",check/"handoff-check.cjs"])
 run(["node",check/"host-check.cjs"])
 run(["node",check/"effort-regression.cjs"])
 with ThreadPoolExecutor(2) as pool:
@@ -48,5 +51,9 @@ result={"status":"PASS","vsix_bytes":vsix.stat().st_size,"vsix_sha256":vhash,"zi
 assert json.loads((ev/"effort-regression.json").read_text())["status"]=="PASS"
 assert results[6]["native_variants_verified_on_wire"] and results[6]["catalog_read_from_installed_Kilo"]
 result.update({"same_project_two_private_alias_sets":True,"editor_personal_rebind":True,"read_only_failure_drill":True,"native_variants_verified_on_wire":True,"per_user_effort":True})
+result["editor_session_desk"]=json.loads((ev/"editor-session-desk.json").read_bytes())["status"]
+result["file_evidence"]=json.loads((ev/"handoff-check.json").read_bytes())["status"]
+if len(sys.argv)>5:
+    result["two_roots_and_real_1_3_1_upgrade"]={v:json.loads((ev/("sessions-"+v+".json")).read_bytes())["status"] for v in ("7.8.25","7.8.32")}
 (ev/"release.json").write_text(json.dumps(result,indent=2),encoding="utf-8");print("Release PASS",result,flush=True)
 

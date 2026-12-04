@@ -31,7 +31,7 @@ def state():
 print("Synthetic test folder",out,flush=True)
 try:
     configure(project,f)
-    subprocess.run(["node","-e","require(process.argv[1]).createTeam(process.argv[2],process.argv[3],'lab-a/glm-team','lab-b/flash-team').then(s=>{if(s!=='added')process.exitCode=1})",str(ROOT/"extension/team.cjs"),str(project),str(ROOT/"extension/starter")],env=env,capture_output=True,check=True)
+    subprocess.run(["node","-e","require(process.argv[1]).createTeam(process.argv[2],process.argv[3],'lab-a/text-demo','lab-b/vision-demo').then(s=>{if(s!=='added')process.exitCode=1})",str(ROOT/"extension/team.cjs"),str(project),str(ROOT/"extension/starter")],env=env,capture_output=True,check=True)
     if test_approval:
         role=project/".kilo/agents/teamagent-web.md"
         before=role.read_text(encoding="utf-8-sig");assert "  edit: allow" in before

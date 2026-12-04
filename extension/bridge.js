@@ -5,8 +5,8 @@ import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 
-const id = "teamagent-studio-view";
-const protocol = 1;
+const id = "teamagent-studio-session-view-v3";
+const protocol = 3;
 const sleepTick = 1500;
 const str = (v, n=160) => typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g," ").trim().slice(0,n) : "";
 const sid = v => typeof v === "string" && /^ses_[A-Za-z0-9_-]{8,120}$/.test(v);
@@ -28,6 +28,7 @@ function row(session,message,state,lead=false){
     title:str((session.title||"").replace(/\s*\(@[^()\s]+ subagent\)\s*$/,"")),
     state:status,model:info.providerID&&info.modelID?str(info.providerID+"/"+info.modelID,300):"",
     variant:str(info.variant,40),tool:str(tool?.tool,48),started:Number(session.time?.created)||0,
+    updated:Math.max(Number(session.time?.updated)||0,Number(time.created)||0,Number(time.completed)||0),
     ended:["failed","finished"].includes(status)&&time.completed?Number(time.completed):null};
 }
 async function configured(directory){
@@ -56,7 +57,7 @@ async function plugin({client,directory}){
   const key=dirKey(local),leaseDir=path.join(userDir(),"TeamAgentStudio","panels-v1",key);
   const runtag=randomUUID(), sessionCache=new Map(), lookupCache=new Map(), branchCache=new Map(), humanRequests=new Map();
   let busy=false,timer,closed=false,routeTime=0,routes={};
-  const registry=globalThis[Symbol.for("teamagent.studio.project.instances.v1")]||=new Map();
+  const registry=globalThis[Symbol.for("teamagent.studio.project.instances.v3")]||=new Map();
   const previous=registry.get(project);if(previous)previous();
   const same=s=>s&&sid(s.id)&&s.directory&&normalized(s.directory)===project;
   async function get(method,options={}){
@@ -77,29 +78,78 @@ async function plugin({client,directory}){
     if(value)sessionCache.set(s.id,{stamp,terminal:!!(item.info.time?.completed&&(item.info.finish==="stop"||item.info.error)),value});
     return value;
   }
-  async function collect(){
-    const now=Date.now();if(now-routeTime>15000){routes=await configured(local);routeTime=now}
-    const [states,all]=await Promise.all([get("status"),get("list",{query:{roots:true,limit:60}})]);
-    const working=s=>["busy","retry"].includes(states[s.id]?.type);
-    const roots=all.filter(s=>same(s)&&!s.parentID).sort((a,b)=>Number(working(b))-Number(working(a))||(b.time?.updated||0)-(a.time?.updated||0));
-    const snap={mode:"live",connection:"waiting",at:now,routes,root:null,children:[],hint:"在 Kilo 选择 Teamagent 并发送任务，或在新会话输入 /teamagent 加任务。"};
-    let chosen=null,lead=null;
-    for(const s of roots){
-      const cached=lookupCache.get(s.id);
-      if(!working(s)&&cached&&cached.stamp===s.time?.updated&&!cached.isTeam)continue;
-      const msg=await last(s,states);const agent=msg?.info?.agent||s.agent;
-      if(agent){if(lookupCache.size>150)lookupCache.clear();lookupCache.set(s.id,{stamp:s.time?.updated,isTeam:agent==="teamagent"})}
-      if(agent==="teamagent"){chosen=s;lead=msg;break}
+  const parents=new Map();
+  async function pendingByRoot(teams){
+    const ids=new Set(teams.map(t=>t.record.id)), totals=new Map();
+    for(const [requestID,req] of humanRequests){
+      let id=req.session;
+      const seen=new Set();
+      while(id&&!ids.has(id)&&!seen.has(id)){
+        seen.add(id);
+        if(!parents.has(id)){
+          let item;
+          try{item=await get("get",{path:{id}})}catch{break}
+          if(!same(item))break;
+          if(parents.size>1500)parents.clear();
+          parents.set(id,item.parentID||"");
+        }
+        id=parents.get(id);
+      }
+      if(ids.has(id)){
+        if(!totals.has(id))totals.set(id,[]);
+        // Share only an opaque identity, so two hosts can deduplicate one pending request.
+        totals.get(id).push(createHash("sha256").update(req.kind+"|"+requestID).digest("hex").slice(0,32));
+      }
     }
-    if(!chosen)return snap;
-    snap.root=row(chosen,lead,states[chosen.id]?.type,true);snap.connection="ready";snap.hint="";
+    return totals;
+  }
+  async function discover(watches){
+    const now=Date.now();
+    if(now-routeTime>15000){routes=await configured(local);routeTime=now}
+    const [states,all]=await Promise.all([get("status"),get("list",{query:{roots:true,limit:60}})]);
+    const candidates=new Map(all.filter(s=>same(s)&&!s.parentID&&!s.time?.archived).map(s=>[s.id,s]));
+    // Older pinned roots may lie outside the discovery window. Only use the exact local project.
+    for(const id of watches.filter(id=>id&&!candidates.has(id))){
+      try{
+        const session=await get("get",{path:{id}});
+        if(same(session)&&!session.parentID&&!session.time?.archived)candidates.set(id,session);
+      }catch(e){if(!/sdk-(404|410)/.test(String(e)))throw e}
+    }
+    const working=s=>["busy","retry"].includes(states[s.id]?.type);
+    const roots=[...candidates.values()].sort((a,b)=>Number(working(b))-Number(working(a))||(b.time?.updated||0)-(a.time?.updated||0)||a.id.localeCompare(b.id));
+    const found=await limited(roots,5,async session=>{
+      const cached=lookupCache.get(session.id);
+      if(!working(session)&&cached?.stamp===session.time?.updated&&!cached.isTeam)return null;
+      let msg;
+      try{msg=await last(session,states)}catch(e){if(/sdk-(404|410)/.test(String(e)))return null;throw e}
+      const agent=msg?.info?.agent||session.agent;
+      if(agent||!working(session)){if(lookupCache.size>500)lookupCache.clear();lookupCache.set(session.id,{stamp:session.time?.updated,isTeam:agent==="teamagent"})}
+      if(agent!=="teamagent")return null;
+      const record=row(session,msg,states[session.id]?.type,true);
+      return {session,record};
+    });
+    const teams=found.filter(Boolean);
+    const waiting=new Map([...humanRequests.values()].map(x=>[x.session,x.kind]));
+    for(const {record} of teams)if(waiting.has(record.id)&&!["finished","failed"].includes(record.state))record.state=waiting.get(record.id);
+    return {states,teams,now,pending:await pendingByRoot(teams)};
+  }
+  async function collect(context,watch){
+    const {states,teams,now}=context;
+    const choice=watch?teams.find(t=>t.session.id===watch):teams[0];
+    const snap={mode:"live",connection:"waiting",watch,at:now,routes,root:null,children:[],
+      roots:teams.map(({session,record})=>({id:record.id,title:record.title,state:record.state,attention:(context.pending.get(record.id)||[]).length,requestKeys:context.pending.get(record.id)||[],updated:record.updated,ended:record.ended})),
+      hint:watch?"固定的会话在当前 Kilo 实例中不可用，可切回自动跟随。":"在 Kilo 选择 Teamagent 并发送任务。"};
+    if(!choice)return snap;
+    const chosen=choice.session;
+    snap.root={...choice.record};snap.connection="ready";snap.hint="";
     let level=[{s:chosen,r:snap.root}];const seen=new Set([chosen.id]);
     while(level.length){
       const groups=await limited(level,6,async({s,r})=>{
         const stamp=s.time?.updated,done=["finished","failed"].includes(r.state);
-        if(s.id!==chosen.id&&done&&branchCache.has(s.id)&&branchCache.get(s.id)===stamp)return [];
+        const cachedLeaf=branchCache.get(s.id);
+        if(s.id!==chosen.id&&done&&cachedLeaf?.stamp===stamp&&cachedLeaf.until>Date.now())return [];
         const list=await get("children",{path:{id:s.id}});
-        if(done&&!list.length){if(branchCache.size>500)branchCache.clear();branchCache.set(s.id,stamp)}
+        if(done&&!list.length){if(branchCache.size>500)branchCache.clear();branchCache.set(s.id,{stamp,until:Date.now()+4500})}
         return list.filter(x=>same(x)&&x.parentID===s.id);
       });
       const fresh=groups.flat().filter(x=>{if(seen.has(x.id))return false;seen.add(x.id);return true});
@@ -120,14 +170,23 @@ async function plugin({client,directory}){
       const names=await fs.readdir(leaseDir).catch(()=>[]),now=Date.now(),leases=[];
       for(const file of names.filter(n=>/^panel-[a-f0-9]{32}\.json$/.test(n))){
         try{const raw=await fs.readFile(path.join(leaseDir,file),"utf8");if(raw.length>1024)continue;const req=JSON.parse(raw);
-          if(req.protocol===protocol&&req.project===key&&Number.isInteger(req.port)&&req.port>0&&req.port<65536&&/^[a-f0-9]{64}$/.test(req.key)&&Number.isSafeInteger(req.until)&&req.until>now&&req.until<now+60000)leases.push(req);
+          if(req.protocol===protocol&&Number.isSafeInteger(req.revision)&&req.revision>=0&&(!req.watch||sid(req.watch))&&req.project===key&&Number.isInteger(req.port)&&req.port>0&&req.port<65536&&/^[a-f0-9]{64}$/.test(req.key)&&Number.isSafeInteger(req.until)&&req.until>now&&req.until<now+60000)leases.push(req);
         }catch{}
       }
       if(!leases.length)return;
-      let snapshot;
-      try{snapshot=await collect()}catch(error){snapshot={mode:"live",connection:"offline",at:Date.now(),routes,root:null,children:[],hint:"Kilo 插件已连接，读取会话状态暂时失败（"+(/sdk-\d{3}/.exec(String(error))?.[0]||"SDK")+"）。将自动重试。"}}
-      if(closed)return;
-      await Promise.all(leases.map(l=>post(l,{protocol,project:key,instance:runtag,owner:process.ppid,snapshot})));
+      const watches=[...new Set(leases.map(l=>l.watch||""))];
+      let context,unavailable;
+      try{context=await discover(watches)}catch(error){unavailable=error}
+      await limited(watches,3,async watch=>{
+        let snapshot;
+        try{
+          if(unavailable)throw unavailable;
+          snapshot=await collect(context,watch);
+        }catch(error){
+          snapshot={mode:"live",connection:"offline",watch,at:Date.now(),routes,roots:[],root:null,children:[],hint:"Kilo 会话状态暂不可读（"+(/sdk-[0-9]{3}/.exec(String(error))?.[0]||"SDK")+"），正在重连。"};
+        }
+        if(!closed)await Promise.all(leases.filter(l=>(l.watch||"")===watch).map(l=>post(l,{protocol,project:key,revision:l.revision,instance:runtag,owner:process.ppid,snapshot})));
+      });
     }finally{busy=false}
   }
   const stop=()=>{closed=true;clearInterval(timer);if(registry.get(project)===stop)registry.delete(project)};
@@ -136,6 +195,13 @@ async function plugin({client,directory}){
   return {event:async({event})=>{
     const p=event.properties||{};
     if(event.type==="server.instance.disposed"&&(!p.directory||normalized(p.directory)===project)){stop();return}
+    if(["session.created","session.updated","session.deleted"].includes(event.type)){
+      const session=p.info||p.session;
+      if(sid(session?.parentID))branchCache.delete(session.parentID);
+      if(event.type==="session.deleted"&&sid(session?.id)){
+        sessionCache.delete(session.id);lookupCache.delete(session.id);branchCache.delete(session.id);parents.delete(session.id);
+      }
+    }
     if((event.type==="permission.asked"||event.type==="question.asked")&&sid(p.sessionID)&&typeof p.id==="string"&&p.blocking!==false){
       if(humanRequests.size>=2048)humanRequests.delete(humanRequests.keys().next().value);
       humanRequests.set(p.id,{session:p.sessionID,kind:event.type==="permission.asked"?"approval":"question"});

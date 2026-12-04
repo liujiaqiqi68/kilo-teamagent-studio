@@ -77,7 +77,7 @@ try:
         cfg={"$schema":"https://app.kilo.ai/config.json","model":routes[1],"small_model":routes[0],"shared_agent_board":True,"enabled_providers":[],"provider":{}}
         for j,ref in enumerate(routes):
             pid,mid=ref.split("/",1);label="AB"[j];cfg["enabled_providers"].append(pid)
-            cfg["provider"][pid]={"name":"内网服务 "+label,"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://127.0.0.1:"+str(f.servers[j].server_port)+"/v1","apiKey":f.secrets[label]},
+            cfg["provider"][pid]={"name":"本地模拟服务 "+label,"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://127.0.0.1:"+str(f.servers[j].server_port)+"/v1","apiKey":f.secrets[label]},
                 "models":{mid:{"id":fixture.ROUTES[label][1],"name":"我的助手","reasoning":True,"attachment":j==1,"tool_call":True,"modalities":{"input":["text","image"] if j else ["text"],"output":["text"]},"limit":{"context":128000,"output":8192},"variants":{v:{"reasoningEffort":w} for v,w in (("max","max"),("节能档","low"),("high","high"))}}}}
         config=own/"kilo.jsonc";config.write_text(json.dumps(cfg,ensure_ascii=False),encoding="utf-8")
         command=["node","-e","require(process.argv[1]).catalogFor(process.argv[2],process.argv[3]).then(rows=>process.stdout.write(JSON.stringify(rows)))",str(ext/"team.cjs"),str(project),str(ex)]

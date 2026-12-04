@@ -46,7 +46,7 @@ def wait(f,seconds=30):
 server=probe=None
 try:
     ext=root/"extension"
-    node("const t=require(process.argv[1]);const m=require(process.argv[2]);(async()=>{await m.savePair('lab-a/glm-team','lab-b/flash-team');await t.createTeam(process.argv[3],process.argv[4],m.SLOTS.lead,m.SLOTS.vision)})()",ext/"team.cjs",ext/"personal.cjs",project,ext/"starter")
+    node("const t=require(process.argv[1]);const m=require(process.argv[2]);(async()=>{await m.savePair('lab-a/text-demo','lab-b/vision-demo');await t.createTeam(process.argv[3],process.argv[4],m.SLOTS.lead,m.SLOTS.vision)})()",ext/"team.cjs",ext/"personal.cjs",project,ext/"starter")
     with (box/"panel.log").open("wb") as log:probe=subprocess.Popen(["node",str(root/"check/panel-probe.cjs"),str(project),str(box)],env=env,stdout=log,stderr=log)
     wait(lambda:(box/"panel.ready").exists())
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]

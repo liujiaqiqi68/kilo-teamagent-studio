@@ -1,0 +1,22 @@
+"use strict";
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),path=require("node:path");
+const {combine}=require("../extension/panel-state.cjs");
+function row(id,state,parent=""){return {id,state,parent,updated:10,ended:state==="finished"?12:null,title:id}}
+const a=row("a","finished"),b=row("b","busy");
+const make=(instance,owner,root,children,roots,at=20)=>({instance,owner,snapshot:{root,children,roots,at,connection:"ready"}});
+const ra={...a,requestKeys:[]},rb={...b,requestKeys:["one","two"]};
+const p=make("instance-1",1,a,[],[ra,{...rb,state:"waiting",requestKeys:[]}]);
+const q=make("instance-2",2,b,[row("b1","approval","b"),row("b2","waiting","b1")],[ra,rb]);
+let merged=combine([p,q],1);
+assert.equal(merged.root.id,"b");assert.equal(merged.roots.find(r=>r.id==="b").attention,2);
+const common=make("instance-1",1,{...b,state:"waiting"},[row("b1","waiting","b"),row("unrelated","busy","a")],[ra,{...rb,requestKeys:["one","three"]}]);
+merged=combine([common,q],1);
+assert.equal(merged.root.state,"busy");assert.equal(merged.roots.find(r=>r.id==="b").attention,3);
+assert.deepEqual(merged.children.map(r=>[r.id,r.state]),[["b1","approval"],["b2","waiting"]]);
+const resolved=make("instance-2",2,{...b,state:"finished",ended:30,updated:30},[{...row("b1","finished","b"),ended:30,updated:30}],[ra,{...rb,state:"finished",ended:30,updated:30,requestKeys:[]}],31);
+assert.equal(combine([p,resolved],1).root.state,"finished");
+assert.equal(combine([q,resolved],1).children.find(r=>r.id==="b1").state,"finished");
+assert.deepEqual(combine([],1),null);
+const result={status:"PASS",pending_identity_dedup:true,active_owner_over_passive:true,no_foreign_children:true,terminal_after_observed_work:true,root_tree_depth:2};
+fs.writeFileSync(path.resolve(__dirname,"../evidence/panel-state.json"),JSON.stringify(result,null,2));console.log("Panel state aggregation PASS");

@@ -25,6 +25,23 @@ exports.run=async function(){
  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
  await expectBoardCount(0);
  await fs.writeFile(path.join(box,"editor.open"),"1");
+ if(await fs.stat(path.join(box,"desk.mode")).catch(()=>false)){
+   const hook=vscode.workspace.onDidOpenTextDocument(doc=>{
+     const md=doc.getText();
+     if(doc.isUntitled&&doc.languageId==="markdown"&&md.includes("示例交接")&&md.includes("## 文件复核"))
+       void fs.writeFile(path.join(box,"actual-handoff.md"),md);
+   });
+   for(let i=0;i<390;i++){
+     if(await fs.stat(path.join(box,"reopen-board")).catch(()=>false)){
+       await fs.unlink(path.join(box,"reopen-board"));const open=boardTabs()[0];
+       if(open)await vscode.window.tabGroups.close(open);
+       await expectBoardCount(0);await vscode.commands.executeCommand("teamagentStudio.open");await fs.writeFile(path.join(box,"reopen-done"),"ready");
+     }
+     if(await fs.stat(path.join(box,"inspected")).catch(()=>false)){hook.dispose();return}
+     await delay(400);
+   }
+   hook.dispose();throw Error("No desk inspection receipt");
+ }
  for(let i=0;i<320;i++){if(await fs.stat(path.join(box,"inspected")).catch(()=>false))return;await delay(500)}
  throw Error("No visual inspection receipt");
 };

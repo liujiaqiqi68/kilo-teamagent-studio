@@ -54,7 +54,7 @@ def main():
     files = {"extension.vsixmanifest":manifest.encode(), "[Content_Types].xml":types.encode(),
              "extension/LICENSE.txt":license_bytes, "extension/README.md":guide}
     for name in ("package.json", "board.html", "extension.cjs", "host.cjs", "team.cjs", "bridge.js",
-                 "personal.cjs", "effort.cjs", "kilo-catalog.cjs", "effort-picker.cjs"):
+                 "personal.cjs", "effort.cjs", "kilo-catalog.cjs", "effort-picker.cjs", "session-desk.cjs", "handoff.cjs", "panel-state.cjs", "profile-encoding.cjs"):
         files["extension/" + name] = (EXT / name).read_bytes()
     for f in sorted((EXT/"starter").glob("*.md")):
         files["extension/starter/" + f.name] = f.read_bytes()

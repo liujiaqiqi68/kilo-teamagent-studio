@@ -5,7 +5,7 @@ const host=require("../extension/host.cjs"),team=require("../extension/team.cjs"
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"studio-host-regression-")),root=path.join(dir,"有空格 的项目");
  const ext=path.resolve(__dirname,"../extension"),bridge=path.join(ext,"bridge.js");await fs.mkdir(root);
  process.env.XDG_CONFIG_HOME=path.join(dir,"isolated-config");process.env.LOCALAPPDATA=path.join(dir,"appdata");
- const schema="https://app.kilo.ai/config.json",spec="./.kilo/teamagent-studio/view.js";
+ const schema="https://app.kilo.ai/config.json",spec="./.kilo/teamagent-studio/view-v3.js";
  assert.equal(await host.prepareBridge(root,bridge),"no-team");assert.deepEqual(await fs.readdir(root),[]);
  const orig='{\n// local // comment\n"provider":{"text":{"models":{"main":{}}},"visual":{"models":{"pic":{}}}},\n"model":"text/main",\n}';
  await fs.writeFile(path.join(root,"kilo.json"),orig);
@@ -24,11 +24,11 @@ const host=require("../extension/host.cjs"),team=require("../extension/team.cjs"
  const crowded=path.join(dir,"full");await fs.mkdir(crowded);
  await team.createTeam(crowded,path.join(ext,"starter"),"text/main","visual/pic");
  for(const n of ["kilo.jsonc","kilo.json","opencode.jsonc","opencode.json"])await fs.writeFile(path.join(crowded,n),'{"custom":true}');
- assert.equal(await host.prepareBridge(crowded,bridge),"config-full");
+ assert.equal(await host.prepareBridge(crowded,bridge),"added");
  assert.equal(await fs.readFile(path.join(crowded,"kilo.jsonc"),"utf8"),'{"custom":true}');
  await fs.writeFile(path.join(crowded,"opencode.jsonc"),formatted);
  assert.equal(await host.prepareBridge(crowded,bridge),"installed");
- const target=path.join(crowded,".kilo/teamagent-studio/view.js");await fs.writeFile(target,"// user-maintained");
+ const target=path.join(crowded,".kilo/teamagent-studio/view-v3.js");await fs.writeFile(target,"// user-maintained");
  assert.equal(await host.prepareBridge(crowded,bridge),"conflict");
  assert.equal(await fs.readFile(target,"utf8"),"// user-maintained");
  const feed=await host.openFeed(root,{onState(){},onWaiting(){}});const panels=path.join(process.env.LOCALAPPDATA,"TeamAgentStudio/panels-v1");

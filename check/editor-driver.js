@@ -8,6 +8,11 @@ export default {id:"synthetic-teamagent-qa-driver",server:async({client,director
   if(fired||!await fs.stat(path.join(box,"start.job")).catch(()=>false))return;
   fired=true;clearInterval(timer);
   try{
+   if(await fs.stat(path.join(box,"desk.mode")).catch(()=>false)){
+     const second=await client.session.create({body:{title:"归档 · 示例交接"}});
+     const reply=await client.session.prompt({path:{id:second.data.id},body:{agent:"teamagent",parts:[{type:"text",text:"DESK-SECOND, text reply only."}]}});
+     if(!reply.data||reply.data.info.error)throw Error("second root");
+   }
    const s=await client.session.create({body:{title:"示例站点 · 页面与接口联调"}});
    if(!s.data?.id)throw Error("create");
    const a=await client.session.prompt({path:{id:s.data.id},body:{agent:"teamagent",parts:[{type:"text",text:"TEAM-ROOT. Dispatch synthetic jobs and collect evidence."}]}});
