@@ -13,7 +13,9 @@ exports.run=async()=>{
   const ext=vscode.extensions.getExtension("teamagent-local.teamagent-studio");
   assert.equal(ext.packageJSON.version,version);await ext.activate();
   await vscode.commands.executeCommand("teamagentStudio.open");
-  await until(()=>vscode.window.tabGroups.all.some(g=>g.tabs.some(t=>t.label.startsWith("协作舱 ·"))),10000);
+  const panelTab=await until(()=>vscode.window.tabGroups.all.flatMap(g=>g.tabs).find(t=>t.label.startsWith("协作舱 ·")),10000);
+  const verifyVersion=process.env.TEAM_UPGRADE_CHECK_TAB==="1";
+  if(verifyVersion)assert.equal(panelTab.label,"协作舱 · v"+version+" · "+vscode.workspace.workspaceFolders[0].name);
   await vscode.commands.executeCommand("workbench.view.extension.kilo-code-ActivityBar");
   await vscode.commands.executeCommand("kilo-code.SidebarProvider.focus");
   const host=require(path.join(ext.extensionPath,"host.cjs"));
@@ -41,6 +43,6 @@ exports.run=async()=>{
         await until(()=>fs.stat(path.join(box,"view-"+version+".done")),65000);
       }finally{hook?.dispose()}
     }
-    await fs.writeFile(path.join(box,"version-"+version+".json"),JSON.stringify({version,editor:vscode.version,activated:ext.isActive,same_retained_session:id,real_view_open:true,pin_protocol_supported:!!feed.select,real_kilo_feed:true}));
+    await fs.writeFile(path.join(box,"version-"+version+".json"),JSON.stringify({version,editor:vscode.version,activated:ext.isActive,same_retained_session:id,real_view_open:true,visible_tab_version:verifyVersion?version:null,pin_protocol_supported:!!feed.select,real_kilo_feed:true}));
   }finally{await feed.close()}
 };

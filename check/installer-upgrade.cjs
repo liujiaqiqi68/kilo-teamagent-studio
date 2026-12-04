@@ -114,8 +114,12 @@ async function historicalPackages(box, dirs) {
   assert(mixed.slice(0,packages.length).every(status=>status==="installed"));
   assert(mixed.slice(packages.length).every(status=>["added","installed"].includes(status)));
   const added=preserved(before,await snapshot(project));
-  assert.deepEqual(added,[".kilo/teamagent-studio/view-v3.js",nextConfig].sort());
-  assert.deepEqual((await config(project,nextConfig)).plugin,[rootSpecs[0]]);
+  if(Object.hasOwn(before,".kilo/teamagent-studio/view-v3.js")){
+    assert.deepEqual(added,[]);
+  }else{
+    assert.deepEqual(added,[".kilo/teamagent-studio/view-v3.js",nextConfig].sort());
+    assert.deepEqual((await config(project,nextConfig)).plugin,[rootSpecs[0]]);
+  }
   assert((await Promise.all(packages.map(open=>open()))).every(status=>status==="installed"));
   await stableReopen(project);
   return { tested: true, versions, added_files: added, old_and_new_reopen: "installed", original_project_files: Object.keys(before).length };

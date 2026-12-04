@@ -59,7 +59,12 @@ setTimeout(()=>vscode.commands.executeCommand("workbench.action.closeWindow"),70
     execute([cli,*flags,"--install-extension",package],90)
     execute([cli,*flags,"--install-extension",kilo],150)
     versions=[];retained=None;protected={}
-    audited_ui=any(manifest(v)["version"]=="1.4.0" for v in packages) and manifest(packages[-1])["version"]!="1.4.0"
+    def ships(vsix, member):
+        with zipfile.ZipFile(vsix) as archive:
+            return "extension/"+member in archive.namelist()
+    seed_index=next((i for i,prior in enumerate(packages[:-1]) if ships(prior,"session-desk.cjs")),None)
+    audited_ui=seed_index is not None and ships(packages[-1],"profile-encoding.cjs")
+    current_version=json.loads((root/"extension/package.json").read_bytes())["version"]
     for idx,package in enumerate(packages):
         meta=manifest(package);version=meta["version"];assert(meta["publisher"],meta["name"])==("teamagent-local","teamagent-studio")
         execute([cli,*flags,"--install-extension",package],110)
@@ -72,8 +77,9 @@ setTimeout(()=>vscode.commands.executeCommand("workbench.action.closeWindow"),70
             execute(["node","-e","require(process.argv[1]).saveProfile({version:1,lead:'lab-a/text-demo',vision:'lab-b/vision-demo',effort:{lead:'low',vision:'high'}})",installed/"effort.cjs"])
             protected={p:hashfile(p) for p in [config,Path(env["LOCALAPPDATA"])/"TeamAgentStudio/personal-models-v1.json",*sorted((proj/".kilo/agents").glob("*.md")),*sorted((proj/".kilo/commands").glob("*.md"))]}
         env["TEAM_UPGRADE_VERSION"]=version
+        env["TEAM_UPGRADE_CHECK_TAB"]="1" if version==current_version else "0"
         extra=[];inspector=None;log=None
-        audit_mode="upgrade-seed" if version=="1.4.0" else "upgrade-read" if idx==len(packages)-1 else ""
+        audit_mode="upgrade-seed" if idx==seed_index else "upgrade-read" if idx==len(packages)-1 else ""
         if audited_ui and audit_mode:
             if audit_mode=="upgrade-seed":
                 (proj/"upgraded.csv").write_bytes(b"revision-1")

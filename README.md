@@ -2,7 +2,7 @@
 
 在 Windows 的 VS Code 里查看 Kilo 主控和子代理的工作。可以固定一个会话，找到正在等你答复的队员，再把进度和交付文件的版本整理成一份可编辑的交接单。
 
-**[下载 1.4.1 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/SHA256SUMS.txt) · [English](README.en.md)
+**[下载 1.4.2 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/TeamAgent-Studio-1.4.2.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/TeamAgent-Studio-1.4.2-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/SHA256SUMS.txt) · [English](README.en.md)
 
 ![协作舱显示一个固定会话、另一项任务的待处理提示和队员进度](assets/crew.png)
 
@@ -14,7 +14,7 @@
 2. 等手头任务结束，重载窗口并打开项目文件夹。点左下角 **协作舱**。新项目点 **配置团队**，从自己的 Kilo 配置中选择主控模型、看图模型和思考档位。
 3. 在新的 Kilo 会话选择 **Teamagent** 并发任务。多项工作并行时，在 **查看会话** 选定一项；选回 **自动跟随活跃任务** 即可恢复自动切换。
 
-1.3.1 用户可直接安装 1.4.1，已有岗位、个人模型和档位可继续使用。扩展面板搜索 `@installed TeamAgent` 可核对版本。[详细使用说明](docs/quickstart.md)
+1.3.1 和 1.4.1 用户都可直接安装 1.4.2。重载后，编辑器标签显示 **协作舱 · v1.4.2 · 项目名**。已有岗位、个人模型和档位可继续使用。[详细使用说明](docs/quickstart.md)
 
 ## 交接工作
 

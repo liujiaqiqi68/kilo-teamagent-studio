@@ -1,4 +1,5 @@
 "use strict";
+const {version: studioVersion}=require("./package.json");
 const vscode=require("vscode"),path=require("node:path"),fs=require("node:fs/promises"),crypto=require("node:crypto");
 const {hasTeam,prepareBridge,openFeed}=require("./host.cjs");
 const {catalogFor,createTeam}=require("./team.cjs");
@@ -82,7 +83,7 @@ async function openPanel(context,choose=""){
   const folder=await pick();if(!folder){if(!localFolders().length)vscode.window.showInformationMessage("请先在 VS Code 打开一个本机项目文件夹。");return}
   const root=folder.uri.fsPath;
   if(panels.has(root)){const previous=panels.get(root);previous.panel.reveal(undefined,false);if(choose)await previous.editSettings?.(choose);return}
-  const panel=vscode.window.createWebviewPanel("teamagentStudio.room","协作舱 · "+folder.name,vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[]});
+  const panel=vscode.window.createWebviewPanel("teamagentStudio.room",`协作舱 · v${studioVersion} · ${folder.name}`,vscode.ViewColumn.Beside,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[]});
   const entry={panel,feed:null,closed:false,last:null,pair:null,settingUp:false};panels.set(root,entry);
   const allowed=()=>vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32";
   const desk=sessionDesk(root,context.workspaceState,entry,allowed);

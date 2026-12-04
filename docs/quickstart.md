@@ -1,4 +1,4 @@
-# TeamAgent 协作舱 1.4.1 · 快速开始
+# TeamAgent 协作舱 1.4.2 · 快速开始
 
 适用于本机 Windows、VS Code 和已配置模型的 Kilo Code。
 
@@ -8,9 +8,9 @@
 4. 在「团队思考档位」里选一个共同档位，或点「两组分别选」。还可选「全队用模型默认」。选择保存在当前 Windows 账户，日后点「我的模型」或「我的档位」即可调整。
 5. 等正在执行的任务结束后重载窗口，新开 Kilo 会话，将输入框左下角的模式切换为 **Teamagent**，用普通消息发送目标。
 
-## 已装 1.3.1 或 1.4.0 的同事
+## 从旧版升级
 
-等当前任务结束，打开 VS Code 扩展面板（Ctrl+Shift+X），点右上角「… → 从 VSIX 安装…」，选 TeamAgent-Studio-1.4.1.vsix。随后按 Ctrl+Shift+P 执行 Developer: Reload Window（开发人员: 重新加载窗口），打开原项目的「协作舱」。如果协作舱仍显示「等 Kilo 接入」，打开 Kilo 侧栏并按提示再重载一次。原来的个人模型、档位、岗位和会话可继续使用。首次配置过的同事跳过上面第 3、4 步。要确认版本，在扩展面板搜索 @installed TeamAgent，点开「TeamAgent 协作舱」，版本应为 1.4.1。
+等当前任务结束，打开 VS Code 扩展面板（Ctrl+Shift+X），点右上角「… → 从 VSIX 安装…」，选 TeamAgent-Studio-1.4.2.vsix。随后按 Ctrl+Shift+P 执行 Developer: Reload Window（开发人员: 重新加载窗口），打开原项目的「协作舱」。如果协作舱仍显示「等 Kilo 接入」，打开 Kilo 侧栏并按提示再重载一次。原来的个人模型、档位、岗位和会话可继续使用。首次配置过的同事跳过上面第 3、4 步。打开后看编辑器标签，应显示「协作舱 · v1.4.2 · 项目名」。也可以在扩展面板搜索 @installed TeamAgent 查看已安装版本。
 
 ## 每天怎么用
 

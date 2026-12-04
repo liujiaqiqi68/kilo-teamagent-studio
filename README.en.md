@@ -2,7 +2,7 @@
 
 A Windows VS Code extension for following Kilo's multi-agent work. Pin a team session, find the teammate waiting for input, and generate an editable handoff with task status and local file checksums.
 
-**[Download the 1.4.1 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/TeamAgent-Studio-1.4.1-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.1/SHA256SUMS.txt) · [中文说明](README.md)
+**[Download the 1.4.2 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/TeamAgent-Studio-1.4.2.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/TeamAgent-Studio-1.4.2-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.4.2/SHA256SUMS.txt) · [中文说明](README.md)
 
 ![A pinned team session, a pending request in another session, and a roster of subagents](assets/crew.png)
 
@@ -14,7 +14,7 @@ A Windows VS Code extension for following Kilo's multi-agent work. Pin a team se
 2. When current jobs finish, reload the window and open your project folder. Select **协作舱** in the status bar. For a new project, select **配置团队** to choose models and reasoning effort.
 3. Select **Teamagent** in a new Kilo session and describe your task. Use **查看会话** to pin a particular task or return to automatic following.
 
-Version 1.3.1 can upgrade directly to 1.4.1. Existing team roles, personal model choices and reasoning settings carry over. Search for `@installed TeamAgent` in Extensions to check your installed version.
+Upgrade directly from 1.3.1 or 1.4.1. After reloading, the editor tab shows **协作舱 · v1.4.2 · project name**. Existing team roles, model choices and reasoning settings carry over.
 
 ## Hand off a task
 
