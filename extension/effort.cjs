@@ -1,13 +1,14 @@
 "use strict";
 const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto");
 const {SLOTS,groupOf,routeOK,effortFor}=require("./personal.cjs");
-const groups=["lead","vision","review"];
+const groups=["lead","vision","review","planning"];
 const profileFile=()=>path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),".local","share"),"TeamAgentStudio","personal-models-v1.json");
 const validVariant=v=>typeof v==="string"&&v.length>0&&v.length<=160&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 const validRoute=v=>routeOK(v)&&!Object.values(SLOTS).includes(v);
 function cleanProfile(input){
   if(input?.version!==1||!validRoute(input.lead)||!validRoute(input.vision))return null;
   const result={version:1,lead:input.lead,vision:input.vision},effort={};
+  if(input.planning!==undefined){if(!validRoute(input.planning))throw Error("invalid planner route");result.planning=input.planning}
   if(input.review!==undefined){
     if(!validRoute(input.review))throw Error("invalid reviewer model");
     result.review=input.review;
@@ -58,12 +59,12 @@ async function saveProfile(selection,expected){
 function applyEfforts(cfg,profile){
   const agents=cfg?.agent,effort=profile?.effort;
   if(!agents?.teamagent||!effort)return;
-  const main=agents.teamagent.model,visual=agents["teamagent-vision"]?.model;
+  const main=agents.teamagent.model,mainVariant=agents.teamagent.variant,visual=agents["teamagent-vision"]?.model;
   for(const [name,agent] of Object.entries(agents)){
     if(!agent||typeof agent!=="object")continue;
     const group=groupOf(name,agent.model,main,visual);
     if(!group)continue;
-    const value=effortFor(group,profile,agent.model);if(value===undefined)continue;
+    const value=effortFor(group,profile,agent.model,agent.variant,mainVariant);if(value===undefined)continue;
     const updated={...agent};
     if(value===null)delete updated.variant;
     else updated.variant=value;

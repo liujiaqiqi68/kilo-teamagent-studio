@@ -1,4 +1,6 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
 const fs = require("node:fs/promises");
@@ -7,8 +9,8 @@ const path = require("node:path");
 const Module = require("node:module");
 
 // Optional positional arguments let the same checks run against an unpacked older VSIX.
-const extension = path.resolve(process.argv[2] || path.join(__dirname, "../extension"));
-const output = path.resolve(process.argv[3] || path.join(__dirname, "../evidence/desk-races.json"));
+const extension = lab.source(process.argv[2] || path.join(__dirname, "../extension"));
+const output = process.argv[3]?lab.exportTo(process.argv[3]):path.join(lab.evidence(),"desk-races.json");
 const A = "ses_aaaaaaaaaaa11111111", B = "ses_bbbbbbbbbbb22222222";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 function gate(){
@@ -202,24 +204,18 @@ const checks = {
 };
 
 (async() => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(),"teamagent-desk-races-"));
+  const dir = lab.scratch("teamagent-desk-races-");
   const results = [];
-  try{
-    for(const [name,test] of Object.entries(checks)){
-      const x = await fixture(path.join(dir,name)), observed = {};
-      let timeout;
-      try{
-        const deadline = new Promise((_,reject) => {timeout = setTimeout(() => reject(Error("editor action did not complete")),8000)});
-        await Promise.race([test(x,observed),deadline]);
-        results.push({name,status:"PASS",observed});
-      }
-      catch(e){results.push({name,status:"FAIL",observed,error:e.message})}
-      finally{clearTimeout(timeout)}
+  for(const [name,test] of Object.entries(checks)){
+    const x = await fixture(path.join(dir,name)), observed = {};
+    let timeout;
+    try{
+      const deadline = new Promise((_,reject) => {timeout = setTimeout(() => reject(Error("editor action did not complete")),8000)});
+      await Promise.race([test(x,observed),deadline]);
+      results.push({name,status:"PASS",observed});
     }
-  }finally{
-    const scratch = await fs.realpath(dir), parent = await fs.realpath(os.tmpdir());
-    if(path.dirname(scratch) !== parent || !path.basename(scratch).startsWith("teamagent-desk-races-"))throw Error("unexpected scratch directory");
-    await fs.rm(scratch,{recursive:true,force:true});
+    catch(e){results.push({name,status:"FAIL",observed,error:e.message})}
+    finally{clearTimeout(timeout)}
   }
   const subjects = {};
   for(const file of ["session-desk.cjs","handoff.cjs"])subjects[file] = digest(await fs.readFile(path.join(extension,file)));

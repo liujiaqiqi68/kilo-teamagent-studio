@@ -1,5 +1,8 @@
 """Exercise the published Kilo SDK surface, real completion event and poll fallback in a disposable profile."""
-import argparse,json,os,socket,subprocess,sys,tempfile,time,threading
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import argparse,json,os,socket,subprocess,sys,time,threading
 from urllib.request import build_opener,ProxyHandler,Request
 from pathlib import Path
 import fixture
@@ -9,7 +12,8 @@ arg.add_argument("kilo",type=Path)
 arg.add_argument("--source",type=Path,default=Path(__file__).resolve().parents[1])
 arg.add_argument("--evidence",type=Path)
 o=arg.parse_args()
-source=o.source.resolve();kilo=o.kilo.resolve(strict=True);box=Path(tempfile.mkdtemp(prefix="teamagent-native-compat-")).resolve()
+if o.evidence: o.evidence=testlab.export_to(o.evidence)
+source=testlab.on_d(o.source);kilo=local_input(o.kilo);box=testlab.scratch("teamagent-native-compat-")
 project=box/"project";project.mkdir();effects=fixture.Fixture(project,2);effects.start()
 def answer_model(route,body):
     messages=body["messages"]
@@ -20,7 +24,7 @@ def answer_model(route,body):
         return "",[fixture.tool("read",filePath=str(project/"input-01.txt"))]
     return "synthetic simple completion",[]
 effects.reply=answer_model
-env=make_env(box);env.update({"TEMP":str(box),"TMP":str(box)})
+env=make_env(box)
 out=box/"panel";out.mkdir()
 def wait(fn,limit=30):
     end=time.monotonic()+limit

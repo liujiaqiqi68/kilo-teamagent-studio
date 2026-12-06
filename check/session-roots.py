@@ -1,12 +1,15 @@
 """A real Kilo server, a byte-preserved 1.3.1 workspace, two teams and an actual permission pause."""
-import concurrent.futures, hashlib, json, os, secrets, socket, subprocess, sys, tempfile, time, zipfile
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import concurrent.futures, hashlib, json, os, secrets, socket, subprocess, sys, time, zipfile
 from pathlib import Path
 import fixture
 from lab import make_env, configure
 
 root = Path(__file__).resolve().parents[1]
-exe, old_vsix = map(Path, sys.argv[1:3])
-box = Path(tempfile.mkdtemp(prefix="teamagent-desk-roots-")).resolve()
+exe, old_vsix = map(local_input, sys.argv[1:3])
+box = testlab.scratch("teamagent-desk-roots-")
 print("Synthetic roots test", box, flush=True)
 project = box/"demo"; project.mkdir()
 env = make_env(box)
@@ -97,7 +100,7 @@ try:
     assert json.loads(prior_reg.read_bytes())["plugin"]==[]
     assert all(secret not in json.dumps(stayed) for secret in fx.secrets.values())
     result={"status":"PASS","official_kilo":call("/global/health")["version"],"real_team_roots":2,"child_trees_disjoint":True,"busy_auto_and_finished_pin":True,"cross_root_real_child_approval":True,"only_explicit_approval_releases":True,"return_to_auto":True,"missing_pin_did_not_jump":True,"pinned_beyond_60":True,"official_old_module_bytes_preserved_and_project_registrations_removed":True,"provider":"scripted loopback; company gateway untested"}
-    (root/"evidence"/("sessions-"+result["official_kilo"]+".json")).write_text(json.dumps(result,indent=2),encoding="utf8"); print(result,flush=True)
+    (testlab.evidence_dir()/("sessions-"+result["official_kilo"]+".json")).write_text(json.dumps(result,indent=2),encoding="utf8"); print(result,flush=True)
 finally:
     (box/"close.flag").touch()
     for process in (probe,server):

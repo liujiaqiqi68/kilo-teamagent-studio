@@ -4,6 +4,8 @@ const fsp = require('node:fs/promises')
 const path = require('node:path')
 const {spawn} = require('node:child_process')
 const [source, project, out, kilo, port] = process.argv.slice(2)
+const lab = require("../testlab.cjs")
+lab.owned(project); lab.owned(out); lab.source(source); lab.source(kilo)
 const host = require(path.join(source, 'extension', 'host.cjs'))
 async function run() {
   const feed = await host.openFeed(project, {

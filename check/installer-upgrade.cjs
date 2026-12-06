@@ -1,4 +1,6 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
 const {execFile}=require("node:child_process"),{promisify}=require("node:util"),{pathToFileURL}=require("node:url");
 const {hash,parseConfig}=require("../extension/legacy-registration.cjs");
@@ -21,7 +23,7 @@ async function tree(dir,prefix=""){
   return result;
 }
 async function main(){
- const box=await fs.mkdtemp(path.join(os.tmpdir(),"teamagent-trusted-install-"));
+ const box=lab.scratch("teamagent-trusted-install-");
  process.env.XDG_CONFIG_HOME=path.join(box,"private config");process.env.LOCALAPPDATA=path.join(box,"private data");
  const global=path.join(process.env.XDG_CONFIG_HOME,"kilo"),safe=path.join(global,"teamagent-studio"),entry=path.join(global,"teamagent-studio","entry.mjs");
  const a=await scaffold(box,"项目 A"),b=await scaffold(box,"项目 B");
@@ -53,7 +55,7 @@ async function main(){
  const legacy=await scaffold(box,"旧版"),assets=path.join(legacy,".kilo/teamagent-studio"),plugins=path.join(legacy,".kilo/plugins");await fs.mkdir(assets);await fs.mkdir(plugins);
  const supplied=process.argv.slice(2);
  let historical=false;
- const previous=supplied[0];
+ const previous=supplied[0]&&lab.source(supplied[0]);
  if(previous){
    const meta=JSON.parse(await fs.readFile(path.join(previous,"package.json")));
    assert(meta.name==="teamagent-studio"&&meta.publisher==="teamagent-local");
@@ -95,7 +97,7 @@ async function main(){
  assert.equal(first.removed,true);assert.equal(first.otherProjects,2);assert.equal(first.entryRemoved,false);
  await unregisterProject(legacy);const final=await unregisterProject(b);assert.deepEqual(final,{removed:true,otherProjects:0,entryRemoved:true});
  assert.equal(await fs.stat(entry).catch(()=>null),null);assert.deepEqual(await tree(a),pristine);assert.equal(await fs.readFile(ownConfig,"utf8"),existingUser);reports.scopedCleanup={otherProjectsRemainActive:true,onlyVerifiedEntryRemovedWhenLast:true};
- const out=process.env.TEAMAGENT_INSTALLER_EVIDENCE||path.join(ext,"..","evidence","installer-upgrade.json");
+ const out=process.env.TEAMAGENT_INSTALLER_EVIDENCE?lab.exportTo(process.env.TEAMAGENT_INSTALLER_EVIDENCE):path.join(lab.evidence(),"installer-upgrade.json");
  await fs.mkdir(path.dirname(out),{recursive:true});await fs.writeFile(out,JSON.stringify({status:"PASS",...reports},null,2)+"\n");console.log("Installer upgrade PASS",out);
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

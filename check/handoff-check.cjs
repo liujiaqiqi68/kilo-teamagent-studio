@@ -1,11 +1,13 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict");
 const fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path");
 const Module=require("node:module");
 const execFile=require("node:util").promisify(require("node:child_process").execFile);
 const {fingerprint,verify,handoff}=require("../extension/handoff.cjs");
 (async()=>{
- const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"handoff-case-")),root=path.join(tmp,"中文 项目"),out=path.join(tmp,"outside");await fs.mkdir(root);await fs.mkdir(out);
+ const tmp=lab.scratch("handoff-case-"),root=path.join(tmp,"中文 项目"),out=path.join(tmp,"outside");await fs.mkdir(root);await fs.mkdir(out);
  const name="验收 表.csv",file=path.join(root,name);
  await fs.writeFile(file,"abc");
  const hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -42,6 +44,6 @@ const {fingerprint,verify,handoff}=require("../extension/handoff.cjs");
  await desk.action({type:"files",id:A});assert.equal(desk.count(A),0);assert.equal(await fs.readFile(file,"utf8"),"kept on disk");
  await execFile(process.execPath,[path.join(__dirname,"desk-races.cjs")]);
  const results={status:"PASS",subject:"session desk and real filesystem with a simulated editor API",unicode_and_spaces:true,known_sha256:true,file_states:["unchanged","changed","missing","path traversal","junction escape"],explicit_rebaseline:true,cancel_preserves_baseline:true,independent_session_records:true,pin_restored:true,stale_handoff_rejected:true,markdown_escaped:true,remove_registration_keeps_files:true,concurrent_handoff_checks:"desk-races.json"};
- await fs.writeFile(path.resolve(__dirname,"../evidence/handoff-check.json"),JSON.stringify(results,null,2));
+ await fs.writeFile(path.join(lab.evidence(),"handoff-check.json"),JSON.stringify(results,null,2));
  console.log("File evidence and handoff PASS");
 })().catch(err=>{console.error(err);process.exitCode=1});

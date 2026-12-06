@@ -3,6 +3,7 @@ const path=require("node:path"),fs=require("node:fs/promises");
 const host=require("../extension/host.cjs");
 (async()=>{
   const [project,box]=process.argv.slice(2);
+  require("./testlab.cjs").owned(project);require("./testlab.cjs").owned(box);
   const setup=await host.prepareBridge(project,path.join(__dirname,"../extension/bridge.js"));
   if(!["installed","added"].includes(setup))throw Error(setup);
   let serial=Promise.resolve();

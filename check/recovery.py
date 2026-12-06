@@ -1,10 +1,13 @@
 """Exercise a single synthetic read-only recovery in a real Kilo task tree with controlled model replies."""
-import json,secrets,socket,subprocess,sys,tempfile,time
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import json,secrets,socket,subprocess,sys,time
 from pathlib import Path
 import fixture
 from lab import configure,make_env
 root=Path(__file__).resolve().parents[1]
-box=Path(tempfile.mkdtemp(prefix="teamagent-recovery-")).resolve();project=box/"project";project.mkdir()
+box=testlab.scratch("teamagent-recovery-");project=box/"project";project.mkdir()
 env=make_env(box);fx=fixture.Fixture(project,2);fx.start();configure(project,fx)
 proof="ok-"+secrets.token_hex(12);unchanged="prior-"+secrets.token_hex(10)
 (project/"readonly-proof.txt").write_text(proof)
@@ -50,7 +53,7 @@ try:
     with (box/"panel.log").open("wb") as log:probe=subprocess.Popen(["node",str(root/"check/panel-probe.cjs"),str(project),str(box)],env=env,stdout=log,stderr=log)
     wait(lambda:(box/"panel.ready").exists())
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
-    with (box/"core.log").open("wb") as log:server=subprocess.Popen([sys.argv[1],"serve","--hostname","127.0.0.1","--port",str(port)],env=env,cwd=project,stdout=log,stderr=log)
+    with (box/"core.log").open("wb") as log:server=subprocess.Popen([local_input(sys.argv[1]),"serve","--hostname","127.0.0.1","--port",str(port)],env=env,cwd=project,stdout=log,stderr=log)
     base=f"http://127.0.0.1:{port}"
     wait(lambda:fixture.json_call(base,"/global/health",timeout=2))
     agents=fixture.json_call(base,"/agent");lead=next(a for a in agents if a["name"]=="teamagent")
@@ -65,7 +68,7 @@ try:
     assert states=={"T1 只读核对":"failed","T2 独立已完成项":"finished","T1 补验原只读项":"finished"},states
     assert counts=={"first":1,"repair_reads":1,"independent":1},counts
     result={"status":"PASS","model_replies":"scripted local fixture","native_Kilo_sessions":True,"original_failed_attempt_remains_in_history":True,"corrected_read_only_attempts":1,"already_successful_task_executions":1,"final_receipt_matches_real_fixture_file":True,"external_upload_or_message_sent":False,"production_model_self_repair_tested":False}
-    (root/"evidence/recovery.json").write_text(json.dumps(result,indent=2),encoding="utf-8");print("Read-only recovery PASS",states,flush=True)
+    (testlab.evidence_dir()/"recovery.json").write_text(json.dumps(result,indent=2),encoding="utf-8");print("Read-only recovery PASS",states,flush=True)
 finally:
     for p in (probe,server):
         if p and p.poll() is None:p.terminate();p.wait(10)

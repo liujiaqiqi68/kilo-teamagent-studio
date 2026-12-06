@@ -1,7 +1,7 @@
 "use strict";
 const {reviewRoute}=require("./personal.cjs");
-const groups=["lead","vision","review"];
-const label={lead:"主控和后端",vision:"前端和看图",review:"独立复核"};
+const groups=["lead","vision","review","planning"];
+const label={lead:"主控和后端",vision:"前端和看图",review:"独立复核",planning:"专职规划"};
 const own=(o,k)=>o!=null&&Object.hasOwn(o,k);
 const describe=v=>v===null?"模型默认":v===undefined?"岗位设置":v;
 function priorChoices(pair,old,info){
@@ -12,6 +12,14 @@ function priorChoices(pair,old,info){
     if(v===null||!(m?.live||m?.variants?.length)||m.variants.includes(v))keep[g]=v;
   }
   return keep;
+}
+function highest(variants=[],levels={}){
+  const rank=["max","maximum","ultra","xhigh","extra-high","extra_high","high","medium","standard","low","minimal"];
+  const scored=variants.map(key=>({key,score:rank.indexOf(String(Object.hasOwn(levels,key)?levels[key]:key).toLowerCase())}));
+  const sorted=scored.filter(v=>v.score>=0).sort((a,b)=>a.score-b.score);
+  if(!sorted.length)return variants.length===1?variants[0]:null;
+  // With an arbitrary alias in the list, a lone 'low' cannot establish the actual highest level.
+  return scored.every(v=>v.score>=0)||sorted[0].score<=2?sorted[0].key:null;
 }
 function defaults(info,creating){
   const out={};for(const g of groups){
@@ -27,11 +35,13 @@ async function chooseEffort(available,pair,old,creating,pick,reviewModel=reviewR
   const didKeep=Object.keys(keep).length>0;
   const common=(info.lead?.variants||[]).filter(v=>enabled.every(g=>info[g]?.variants?.includes(v)));
   const options=[];
-  if(didKeep)options.push({label:"保留当前个人档位",description:"主控 "+describe(keep.lead)+" · 看图 "+describe(keep.vision)+" · 复核 "+(own(keep,"review")?describe(keep.review):"跟随所用路由"),value:keep});
-  options.push({label:"沿用岗位设置",description:creating?"新团队优先 Max，模型没有 Max 时跟随模型默认":"保留各岗位原有的默认档位",value:preset},
+  if(didKeep)options.push({label:"保留当前个人档位",description:enabled.map(g=>label[g]+" "+describe(keep[g])).join(" · "),value:keep});
+  const strongest=Object.fromEntries(enabled.map(g=>[g,highest(info[g]?.variants,info[g]?.variantLevels)]));
+  options.push({label:"各岗位用最高已知档位",description:enabled.map(g=>label[g]+" "+describe(strongest[g])).join(" · "),value:strongest});
+  options.push({label:"沿用岗位设置",description:creating?"新团队沿用岗位 Max，没有 Max 时跟随模型默认":"保留各岗位原有的默认档位",value:preset},
     {label:"全队用模型默认",description:"各岗位由所用模型处理思考强度",value:Object.fromEntries(enabled.map(g=>[g,null]))});
   for(const variant of common)options.push({label:variant,description:"所有已启用岗位组均已列出此档位",value:Object.fromEntries(enabled.map(g=>[g,variant]))});
-  options.push({label:reviewModel?"三组分别选":"两组分别选",description:reviewModel?"主控、看图和复核可设置独立档位":"本项目复核未启用，分别设置主控和看图档位",split:true});
+  options.push({label:enabled.length===4?"四组分别选":reviewModel?"三组分别选":"两组分别选",description:reviewModel?"主控、看图和复核可设置独立档位":"本项目复核未启用，分别设置主控和看图档位",split:true});
   const selected=await pick(options,{title:"团队思考档位",placeHolder:"选一种即可保存，也可以分别设置"});
   if(!selected)return;
   if(!selected.split)return selected.value;
@@ -46,5 +56,5 @@ async function chooseEffort(available,pair,old,creating,pick,reviewModel=reviewR
   }
   return pending;
 }
-module.exports={chooseEffort,describe};
+module.exports={chooseEffort,describe,highest};
 

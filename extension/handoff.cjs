@@ -58,14 +58,14 @@ function receiptKey(ref){return ref.path+"\0"+ref.sha256}
 function workflowFiles(flow){
   const unique=new Map();
   for(const task of Array.isArray(flow?.tasks)?flow.tasks:[]){
-    for(const raw of Array.isArray(task?.evidence)?task.evidence:[]){
+    for(const raw of [...(Array.isArray(task?.evidence)?task.evidence:[]),...(Array.isArray(task?.inputs)?task.inputs:[])]){
       const file=receiptFile(raw);
       if(file)unique.set(receiptKey(file),file);
     }
   }
   return [...unique.values()];
 }
-const workflowLabels={queued:"等待派发",dispatching:"正在派发",running:"执行中",passed:"验收通过",failed:"验收失败",blocked:"已阻断",uncertain:"结果待确认"};
+const workflowLabels={checking:"核对岗位",queued:"等待派发",dispatching:"正在派发",running:"执行中",passed:"验收通过",failed:"验收失败",blocked:"已阻断",uncertain:"结果待确认"};
 const workflowState=state=>Object.hasOwn(workflowLabels,state)?workflowLabels[state]:"未识别的状态 "+text(state);
 function reviewReceipts(lead,members,workflow,plan){
   const native=new Map((plan?.reviews||[]).map(r=>[r.childId,r.leadRoute]));
@@ -93,8 +93,13 @@ function recordedNotes(notes,source,stamp){
 function machineRows(flow,verified,sessionID){
   if(!flow || typeof flow.id!=="string" || !Array.isArray(flow.tasks))return ["本次采样未报告结构化工作流验收。"];
   const count=n=>Number.isSafeInteger(n)&&n>=0?String(n):"未报告";
-  const rows=["工作流 "+text(flow.id)+" · "+workflowState(flow.state)+"。并发上限 "+count(flow.concurrency)+"，派单预算已用 "+count(flow.dispatches)+" / "+count(flow.maxDispatches)+" 次。",""];
-  const files=new Map(verified.map(f=>[receiptKey({path:f.path,sha256:f.baseline}),f]));
+  const rows=["工作流 "+text(flow.id)+" · 运行结束时记录 "+workflowState(flow.state)+"。并发上限 "+count(flow.concurrency)+"，派单预算已用 "+count(flow.dispatches)+" / "+count(flow.maxDispatches)+" 次。",""];
+  const checks=new Map(verified.map(f=>[receiptKey({path:f.path,sha256:f.baseline}),f]));
+  const references=workflowFiles(flow);
+  const stale=references.some(ref=>checks.get(receiptKey(ref))?.state!=="same");
+  if(flow.auditStatus)rows.push(stale?"流程审核 待重新验收 · 历史回执 "+text(flow.auditStatus):"流程审核 "+text(flow.auditStatus),"");
+  if(flow.context)rows.push("派工原文 "+count(flow.context.bytes)+" 字节 · SHA-256 "+text(flow.context.sha256),"");
+  const files=checks;
   const changed=verified.filter(f=>f.state!=="same").length;
   if(changed)rows.push("本次复核发现 "+changed+" 项文件证据已变化或无法读取。请按下列明细重新验收。","");
   for(const task of flow.tasks){
@@ -102,6 +107,12 @@ function machineRows(flow,verified,sessionID){
     rows.push("- "+text(task.id)+" · "+workflowState(task.state)+(task.childId?" · 子会话 "+sessionID(task.childId):"")+
       (typeof task.rule==="string"?" · 规则 "+text(task.rule):""),
       "  - 门禁说明："+(text(task.reason)||"本次未报告原因"));
+    if(task.audit)rows.push("  - 专业复核 "+text(task.audit.decision)+" · "+text(task.audit.reason));
+    for(const input of task.inputs||[]){
+      const ref=receiptFile(input), current=ref&&files.get(receiptKey(ref));
+      rows.push("  - 岗位输入 "+text(input.path)+" · "+(input.complete?"派工时完整读取":"派工时覆盖待确认")+" · 当时 SHA-256 "+text(input.sha256)+" · "+(current?fileStates[current.state]:"本次未复核"));
+      if(current?.state==="changed")rows.push("    - 本次 SHA-256 "+text(current.sha256));
+    }
     for(const raw of Array.isArray(task.evidence)?task.evidence:[]){
       const ref=receiptFile(raw);
       if(!ref){rows.push("  - 文件证据缺少有效的项目相对路径或 SHA-256，未复核。");continue}

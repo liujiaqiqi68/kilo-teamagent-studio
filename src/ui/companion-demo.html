@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>主代理工作台 · TeamAgent 体验稿</title>
+<style>
+:root{--ink:#183f41;--muted:#486461;--paper:#f7f5eb;--white:#fffdf5;--line:#cbcfc1;--sea:#bde5d1;--deep:#16595a;--amber:#8a4c20;--sun:#f6c386;--mint:#e3f3dd;font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body{margin:0}button,summary{font:inherit}button{cursor:pointer}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #855122;outline-offset:4px}button:disabled{cursor:default}button[hidden],[hidden]{display:none!important}h1,h2,h3,p{margin:0}button{color:inherit}button,summary{-webkit-tap-highlight-color:transparent}button{border:0}.shell{max-width:1120px;padding:23px 30px 32px;margin:auto}.mast{display:flex;align-items:center;gap:11px;border-bottom:1px solid var(--line);padding-bottom:15px}.logo{display:grid;place-items:center;background:var(--ink);width:33px;height:33px;border-radius:10px}.brand{font-size:17px;font-weight:800;letter-spacing:.02em}.tag{font-size:12px;color:var(--muted);margin-left:4px}.grow{flex:1}.quiet,.secondary,.choice,.case{background:transparent;border:1px solid #a4b5a8;border-radius:10px;padding:9px 13px;font-size:14px}.quiet[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}.quiet{white-space:nowrap}.intro{margin:25px 0 17px}.intro h1{font-size:clamp(27px,3.3vw,42px);line-height:1.18;letter-spacing:-.035em}.intro p{color:var(--muted);font-size:14px;margin-top:8px}.desk{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.tank{position:relative;isolation:isolate;overflow:hidden;min-height:344px;border-radius:24px;background:linear-gradient(160deg,#d5efda 0%,#b3e0ce 55%,#82bbae 100%);border:1px solid #94bca9}.tank:after{content:"";position:absolute;pointer-events:none;inset:0;background:repeating-linear-gradient(120deg,#ffffff08 0 12px,transparent 12px 74px);z-index:-1}.surface{position:absolute;left:0;right:0;bottom:0;height:23%;background:#b3c990;clip-path:polygon(0 25%,15% 50%,35% 35%,55% 58%,83% 27%,100% 38%,100% 100%,0 100%);z-index:-1}.surface:after{content:"";position:absolute;inset:45% 0 0;background:#d5d2a1;clip-path:polygon(0 45%,22% 21%,45% 58%,73% 11%,100% 33%,100% 100%,0 100%)}.reed{position:absolute;bottom:10%;height:58px;width:40px;border-left:7px solid #70a786;border-radius:65% 0;transform:rotate(-12deg);z-index:-1}.reed:after,.reed:before{content:"";position:absolute;width:17px;height:28px;border-radius:86% 12%;background:#75ae91;left:-17px;top:18px}.reed:after{left:0;top:5px;transform:rotate(22deg)}.reed.one{left:6%}.reed.two{right:5%;bottom:11%;transform:scale(.82) rotate(18deg)}.water{position:absolute;border:2px solid #ffffff9c;border-radius:50%;width:9px;height:9px;left:12%;bottom:36%;box-shadow:282px -36px 0 -2px #ffffff8c,37px -20px 0 -2px #ffffffa6,230px 18px 0 -2px #ffffff75;z-index:-1}
+.bubble{position:relative;margin:22px 20px 0;max-width:calc(100% - 40px);width:fit-content;min-height:74px;padding:11px 16px 13px;border-radius:15px 15px 15px 3px;border:1px solid #a6c9b6;background:#fffef4;box-shadow:0 3px 0 #356c5020}.bubble small{display:block;color:var(--deep);font-size:12px;font-weight:700;margin-bottom:4px}.bubble p{font-size:16px;line-height:1.52}.pets{position:absolute;left:11%;right:11%;bottom:21%;display:flex;align-items:flex-end;justify-content:center;gap:4%}.pet{background:transparent;padding:3px;border-radius:16px;position:relative;text-align:center;min-width:0}.pet canvas{width:clamp(52px,6.4vw,82px);max-width:100%;height:auto;image-rendering:pixelated;display:block;margin:auto;filter:drop-shadow(0 4px 0 #2b6c671a)}.pet.lead canvas{width:clamp(80px,10vw,126px)}.pet span{font-size:12px;color:#244d49;display:inline-block;margin-top:5px;white-space:nowrap}.tank-foot{position:absolute;left:17px;bottom:10px;right:17px;display:flex;align-items:center;justify-content:space-between;gap:5px;color:#294e48;font-size:12px}.tank-foot button{background:transparent;border:0;border-bottom:1px solid #588575;padding:3px 2px;font-size:12px}.tank[data-phase=work] .pet.worker canvas,.tank[data-phase=check] .pet.reviewer canvas{animation:work .75s ease-in-out 3}.tank.celebrate .pet canvas{animation:dance 1.35s ease-in-out 1}.tank.celebrate .pet.worker canvas{animation-delay:.1s}.tank.celebrate .pet.reviewer canvas{animation-delay:.2s}.pet.patted canvas{animation:dance .8s ease-in-out 1}@keyframes dance{0%,100%{transform:none}25%{transform:translateY(-8px) rotate(-7deg)}55%{transform:rotate(6deg)}78%{transform:translateY(-3px) rotate(-3deg)}}@keyframes work{50%{transform:translateY(-3px)}}body.still *{animation:none!important;transition:none!important}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.task{display:flex;flex-direction:column;align-items:stretch;border:1px solid var(--line);background:var(--white);border-radius:22px;padding:24px 25px;min-width:0}.task-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.task-head small{font-size:12px;color:var(--muted)}.status{font-size:12px;border-radius:6px;background:#e7ecdf;color:#3a5149;padding:4px 9px;font-weight:700}.status[data-tone=ask]{background:#fff1d9;color:#7e4513}.status[data-tone=done]{background:#dbeedb;color:#21573e}.task h2{margin-top:23px;font-size:clamp(22px,2.4vw,31px);line-height:1.3}.explain{color:var(--muted);margin-top:10px;font-size:15px;line-height:1.65;min-height:49px}.actions{margin-top:auto;padding-top:20px;display:flex;align-items:stretch;flex-wrap:wrap;gap:8px}.primary{border-radius:11px;background:var(--deep);color:white;padding:11px 18px;font-size:15px;font-weight:700}.primary:hover{background:#104848}.choice{text-align:left;font-weight:650}.choice:hover,.secondary:hover,.case:hover{background:#e9eee1}.primary,.choice,.secondary,.case{min-height:41px}.hint{color:var(--muted);font-size:12px;line-height:1.6;margin-top:12px;min-height:19px}
+.below{margin-top:17px;display:grid;grid-template-columns:1.12fr 1fr;gap:20px}.drawer{border-top:1px solid var(--line);padding:0 2px}.drawer summary,dialog details summary{cursor:pointer;padding:13px 0;font-weight:650;font-size:14px}.drawer p{color:var(--muted);font-size:13px;line-height:1.65;margin:0 0 8px}.team-list{list-style:none;margin:0 0 11px;padding:0}.team-list li{display:grid;grid-template-columns:88px 1fr;align-items:baseline;gap:7px;font-size:13px;border-top:1px dotted var(--line);padding:8px 0}.team-list li span{color:var(--muted)}.cases{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 12px}.case{font-size:13px;padding:6px 10px;min-height:35px}.case[aria-pressed=true]{background:#deeee3;border-color:#6c9885}.team-list li strong{white-space:nowrap}
+dialog{width:min(620px,calc(100% - 22px));max-height:86dvh;overflow:auto;border:1px solid #aab7a6;padding:24px 26px 20px;background:var(--white);color:var(--ink);border-radius:20px;box-shadow:0 20px 64px #183f4142}dialog::backdrop{background:#123f405e}.report-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.report-head small{color:var(--muted);font-size:12px}.close{background:#e8eee0;border-radius:8px;padding:7px 13px}.report-title{font-size:25px}.report-rule{margin:8px 0 14px;line-height:1.6;color:var(--muted);font-size:14px}.items{list-style:none;margin:0;padding:0}.items li{padding:10px 0;border-top:1px solid var(--line);font-size:15px}.items small{display:block;color:var(--muted);margin-top:3px}.proof{background:#e9f1e3;padding:9px 12px;border-radius:8px;margin:10px 0;font-size:13px;line-height:1.5}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:12px;text-align:left}th,td{padding:6px 4px;border-bottom:1px solid var(--line)}th{color:var(--muted)}dialog footer{margin-top:12px}
+@media(max-width:720px){.shell{padding:12px 15px 18px}.mast{gap:7px;padding-bottom:10px}.brand{font-size:15px}.tag{font-size:11px}.quiet{padding:7px 9px;font-size:12px}.intro{margin:14px 0 12px}.intro p{margin-top:5px;font-size:12px}.desk,.below{grid-template-columns:1fr;gap:11px}.tank{min-height:268px}.bubble{margin:11px 12px 0;min-height:0;max-width:calc(100% - 24px);padding:7px 11px}.bubble p{font-size:14px}.bubble small{font-size:11px;margin-bottom:2px}.pets{bottom:16%;gap:7%}.pet.lead canvas{width:76px}.pet canvas{width:50px}.pet span{margin:0;font-size:10px}.task{padding:14px 16px}.task h2{margin-top:12px;font-size:23px}.explain{min-height:0;margin-top:6px;font-size:14px}.actions{padding-top:14px}.hint{margin-top:7px;min-height:0}.below{margin-top:11px;gap:0}.tank-foot{bottom:5px}.drawer summary{padding:11px 0}.report-title{font-size:21px}}@media(max-width:370px){.tag{max-width:55px}.pets{gap:4%}.shell{padding-inline:10px}}
+@media print{body{background:white}.shell{display:none!important}dialog[open]{display:block!important;position:static;width:100%;max-width:none;max-height:none;padding:0;border:0;box-shadow:none;overflow:visible}dialog::backdrop,.close,dialog footer,dialog details{display:none!important}}
+.evidence-link{padding:3px 2px;background:transparent;text-decoration:underline;text-underline-offset:3px;font-size:12px;color:#215a51}
+tr.marked{background:#dcebd6}tr.marked td:first-child{font-weight:800;border-left:3px solid var(--deep)}
+.table-scroll:focus-visible{outline:2px solid var(--deep);outline-offset:1px}
+.pet::before{position:absolute;z-index:1;top:2%;right:1%;line-height:19px;min-width:19px;border-radius:6px;color:white;text-align:center;font-weight:800;font-size:12px}
+.tank[data-phase=ask] .reviewer::before{content:'?';background:#875026}
+.tank[data-phase=held] .worker::before{content:'Ⅱ';background:#875026}
+.tank[data-phase=done] .lead::before{content:'✓';background:#285f50}
+.pet.patted::before{content:'♥';color:#8c4a48;background:#fff3e4}
+.print-only{display:none}
+@page{size:A4;margin:17mm}
+@media print{
+  :root,html,body{background:#fff!important;margin:0!important;padding:0!important}
+  body:not(:has(dialog[open])) .shell{display:block!important}
+  dialog[open]{position:fixed!important;inset:0 auto auto 0!important;margin:0!important;display:block!important;width:100%!important;padding:0!important;background:white!important;border-radius:0!important}
+  dialog .report-head{border-bottom:1px solid #819a90;padding-bottom:10px;margin-bottom:18px}
+  dialog .report-title{font-size:25pt}dialog .report-rule{margin:8px 0 18px}
+  dialog details{display:block!important;margin-top:20px}dialog details::details-content{display:block;content-visibility:visible}
+  dialog details summary{display:none}.print-only{display:block;font-size:13pt;margin:0 0 6px}
+  dialog .table-scroll{overflow:visible}.evidence-link{padding:0;color:inherit;text-decoration:none}
+}
+</style>
+<style>
+.pet.lead canvas{width:142px;height:auto;image-rendering:auto}.pet.lead{line-height:1.1}
+#cornerHint{display:none}
+#demoName{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+#cornerPortal:empty{display:none}
+#cornerPortal .pet.lead{position:fixed;inset:auto 12px 12px auto;z-index:12;background:transparent;width:108px;max-width:calc(100vw - 24px)}
+#cornerPortal .pet.lead span{border-radius:5px;background:#fff9e9;padding:3px}
+#cornerPortal .pet.lead:is(:hover,:focus-visible) #cornerHint{display:block;position:absolute;right:0;bottom:100%;width:max-content;max-width:min(215px,80vw);overflow-wrap:anywhere;white-space:normal;background:#fff9e9;color:#214747;padding:7px;border:1px solid #819b8e;border-radius:7px;font-size:12px;line-height:1.4}
+body:has(#tank.celebrate) #cornerPortal canvas{animation:dance 1.35s ease-in-out 1}
+@media print{#cornerPortal{display:none!important}}
+#wardrobe{grid-column:1/-1}#wardrobe input,#wardrobe select{font:inherit;background:#fffdf5;color:#183f41;border:1px solid #89a298;border-radius:7px;padding:4px;max-width:170px}#wardrobe p{margin:6px 0}
+@media(max-width:720px){.pet.lead canvas{width:98px}.pets{bottom:12%}}
+</style></head>
+<body>
+<main class="shell">
+<header class="mast"><span class="logo" aria-hidden="true"><canvas id="brandFish" width="32" height="22"></canvas></span><b class="brand">TeamAgent</b><span class="tag">离线演练 · 6 行虚构数据</span><span class="grow"></span><button class="quiet" id="quiet" aria-pressed="false">安静模式</button></header>
+<div class="intro"><h1>主代理工作台</h1><p>做一页周报，或点点角色和她打个招呼。</p></div>
+<div class="desk">
+<section id="tank" class="tank" data-phase="idle" aria-label="小队鱼缸">
+<div class="surface"></div><i class="reed one"></i><i class="reed two"></i><i class="water"></i>
+<div class="bubble"><small id="speaker">阿澜 · 主控</small><p id="speech">我在这儿。今天的账，我们一起捋。</p></div>
+<div class="pets">
+<button class="pet lead" data-pet="lead" aria-label="和主代理打招呼" aria-describedby="cornerHint"><canvas width="224" height="256"></canvas><span id="demoName">主代理</span><small id="cornerHint">悬停看状态</small></button>
+</div>
+<div class="tank-foot"><span id="waterLine">小队在这里</span><button id="dance">跳一下</button></div>
+</section>
+<section class="task" aria-labelledby="title">
+<div class="task-head"><small>周报截止日 · 12 月 4 日</small><span class="status" id="status">待开始</span></div>
+<h2 id="title">本周有哪些异常逾期？</h2><p class="explain" id="explain">用示例台账生成一页清单。小队会合并同一编号的跟进记录，再逐项核对。</p>
+<div class="actions" id="actions"></div><p class="hint" id="hint">使用项目已有的内部到期日口径。</p>
+</section>
+</div>
+<div class="below">
+<details class="drawer" id="team"><summary>看小队分工</summary><ul class="team-list" id="roles"></ul></details>
+<details class="drawer"><summary>试试其他情况</summary><p>选一个情形开始新一轮体验。</p><div class="cases"><button class="case" data-case="regular">已有口径</button><button class="case" data-case="choice">两种到期日</button><button class="case" data-case="locked">台账被占用</button></div><button class="case" id="forget" hidden>忘记本页所选口径</button></details>
+<details class="drawer" id="wardrobe"><summary>换个主模型角色</summary><p>选一个示例，或试试为自定义模型指定角色。只在本页预览。</p><label for="demoModel">主模型 </label><select id="demoModel"><option>GLM-5.3</option><option>DeepSeek Flash</option><option>Kimi</option><option>MiMo</option><option>Claude</option><option>Gemini</option><option>GPT</option><option>Qwen</option><option>Grok</option><option>Doubao</option><option>Seedance</option><option>MiniMax</option><option>Hunyuan</option><option>Wenxin</option><option>Mistral</option><option>OpenCode</option><option>Llama</option><option>Zcode</option><option>RWKV</option><option>Perplexity</option><option value="custom">自定义模型</option></select> <label id="customField" hidden>别名 <input id="customName" maxlength="42" value="我的主模型">　角色 <select id="demoCharacter" aria-label="为示例别名选择角色"></select></label><p><button class="case" id="cornerToggle" aria-pressed="false">移到页面右下角</button></p></details>
+</div>
+<span id="announce" role="status" aria-live="polite" style="position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden"></span>
+</main>
+<div id="cornerPortal"></div>
+<dialog id="report" aria-labelledby="reportTitle">
+<div class="report-head"><small>示例周报 · 2026 年 12 月 4 日</small><button class="close" id="closeReport">关闭</button></div>
+<h2 class="report-title" id="reportTitle"></h2><p class="report-rule" id="reportRule"></p><ul class="items" id="items"></ul><p class="proof" id="proof"></p>
+<details id="source"><summary>看示例源表与记录行</summary><h3 class="print-only">核对依据</h3><div class="table-scroll" tabindex="0" aria-label="示例源表，可水平滚动"><table><thead><tr><th>行</th><th>编号</th><th>内部到期</th><th>供方承诺</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+<footer><button class="secondary" id="printReport">打印 / 存为 PDF</button></footer>
+</dialog>
+<img id="demoAtlas" alt="" hidden src="data:image/png;base64,/*__PET_ATLAS__*/">
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const cutoff = '2026-12-04';
+const ledger = [
+  {line:2, id:'Q-017', name:'标签位置偏移', internal:'2026-12-02', partner:'2026-12-03', state:'处理中'},
+  {line:3, id:'Q-021', name:'装配记录缺页', internal:'2026-12-03', partner:'2026-12-07', state:'待复核'},
+  {line:4, id:'Q-017', name:'标签位置偏移', internal:'2026-12-02', partner:'2026-12-03', state:'待复核'},
+  {line:5, id:'Q-024', name:'外观样签缺失', internal:'2026-12-01', partner:'2026-12-02', state:'已关闭'},
+  {line:6, id:'Q-030', name:'样件编号待补', internal:'2026-12-04', partner:'2026-12-04', state:'处理中'},
+  {line:7, id:'Q-030', name:'样件编号待补', internal:'2026-12-04', partner:'2026-12-04', state:'待复核'}
+];
+const rules = {internal:'内部到期日', partner:'供方承诺日'};
+const names = {lead:'阿澜 · 主控',worker:'小橘 · 查表',reviewer:'点点 · 复核'};
+const tones = {
+  idle:['等你交代任务','准备读取示例台账','准备核对口径与编号'],
+  read:['已分派查表和复核','正在读取跟进记录','等候读表结果'],
+  check:['已收齐查表结果','已按编号合并记录','正在按另一顺序复算编号'],
+  ask:['等你确定到期口径','两种口径都已算好','已定位差异编号 Q-021'],
+  retry:['正在处理读取中断','正在重试一次','等候台账'],
+  held:['暂停并保留本次任务','等待文件恢复','仍未取得可核对的数据'],
+  done:['周报已经就绪','明细可追到源行','示例编号复算一致'],
+  error:['等待核查差异','保留了本次结果','两次核对不一致']
+};
+let phase='idle', scenario='regular', rule='internal', remembered=null, result=null, quiet=false;
+let timer=0, motionTimer=0;
+const say=(who,msg)=>{byId('speaker').textContent=who==='lead'?'主代理':'主代理转达 · '+names[who];byId('speech').textContent=msg;};
+function replyToTouch(who,msg){
+  say(who,msg);byId('announce').textContent=byId('speaker').textContent+'。'+msg;
+}
+function focusTask(){
+  byId('title').tabIndex=-1;byId('title').focus();
+}
+let lastUpdate={who:'lead',speech:'我在这儿。今天的账，我们一起捋。'};
+function showUpdate(){
+  if(quiet&&!['ask','held','error'].includes(phase))say('lead','我安静陪你。进度和结果都在任务卡里。');
+  else say(lastUpdate.who,lastUpdate.speech);
+}
+function drawFish(canvas, kind){
+  const g=canvas.getContext('2d'); if(!g)return;
+  const palettes={lead:['#214d56','#4d99a1','#90d3ce','#e9f1cd','#ffbd91'],worker:['#634936','#dc8953','#f2b676','#fff0bd','#f8b29d'],reviewer:['#4d475d','#9d91b4','#c3b6d0','#efe7db','#eeaf9a']};
+  const [edge,shade,skin,belly,cheek]=palettes[kind];
+  g.clearRect(0,0,32,22);
+  const shape=(colour,points)=>{g.fillStyle=colour;g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill();};
+  const px=(c,x,y,w,h)=>{g.fillStyle=c;g.fillRect(x,y,w,h);};
+  shape(edge,[[1,8],[4,8],[4,9],[7,9],[7,7],[9,7],[9,5],[12,5],[12,4],[15,4],[15,2],[17,2],[17,4],[21,4],[21,5],[24,5],[24,6],[26,6],[26,8],[28,8],[28,10],[30,10],[30,14],[28,14],[28,16],[26,16],[26,17],[22,17],[22,18],[13,18],[13,17],[10,17],[10,16],[8,16],[8,14],[6,14],[6,15],[2,15],[2,13],[3,13],[3,11],[1,11]]);
+  shape(skin,[[8,10],[8,8],[10,8],[10,6],[13,6],[13,5],[21,5],[21,6],[24,6],[24,7],[25,7],[25,9],[27,9],[27,11],[29,11],[29,13],[27,13],[27,15],[25,15],[25,16],[22,16],[22,17],[13,17],[13,16],[11,16],[11,15],[9,15],[9,13],[7,13],[7,11]]);
+  shape(shade,[[2,9],[4,9],[4,10],[8,10],[8,12],[6,12],[6,14],[3,14],[3,13],[4,13],[4,11],[2,10]]);
+  shape(belly,[[11,13],[15,13],[15,14],[20,14],[20,13],[26,13],[26,15],[24,15],[24,16],[21,16],[21,17],[14,17],[14,16],[12,16],[12,15],[11,15]]);
+  px(edge,23,9,2,3);px('#fffdeb',23,9,1,1);px(cheek,21,12,3,1);px(shade,14,12,2,2);px(shade,12,11,2,2);
+  if(kind==='lead'){px(shade,16,1,1,3);px('#f9edc6',13,6,4,1);px('#eac790',6,8,2,2);px('#eac790',6,12,2,2);}
+  if(kind==='worker'){px(edge,14,2,3,2);px(skin,15,2,1,1);px(shade,9,8,2,4);px(shade,12,7,1,3);}
+  if(kind==='reviewer'){px(edge,21,8,6,1);px(edge,21,9,1,4);px(edge,26,9,1,4);px(edge,22,13,4,1);px(edge,19,9,2,1);}
+}
+/*__PET_STATE__*/
+const {identity,familyNames}=TeamFish;
+const wardrobe=byId('demoModel'),customName=byId('customName'),demoAtlas=byId('demoAtlas'),petCanvas=document.querySelector('[data-pet="lead"] canvas');
+familyNames.forEach((name,i)=>byId('demoCharacter').add(new Option(i?name:'自动匹配',String(i))));
+function skinDemo(){
+  byId('customField').hidden=wardrobe.value!=='custom';
+  const chosen=wardrobe.value==='custom'?customName.value.trim():wardrobe.value;
+  const manual=wardrobe.value==='custom'?Number(byId('demoCharacter').value):0;
+  const a=identity(chosen?'demo/'+chosen:'',manual);byId('demoName').textContent=a.name;
+  petCanvas.parentElement.setAttribute('aria-label','和主代理 '+a.name+' 打招呼');
+  byId('cornerHint').textContent='演练 · '+a.name+' · '+byId('status').textContent;
+  if(!demoAtlas.complete||!demoAtlas.naturalWidth)return;
+  const g=petCanvas.getContext('2d');g.clearRect(0,0,224,256);
+  g.drawImage(demoAtlas,a.index*224,0,224,256,0,0,224,256);
+}
+wardrobe.addEventListener('change',skinDemo);customName.addEventListener('input',skinDemo);byId('demoCharacter').addEventListener('change',skinDemo);
+demoAtlas.addEventListener('load',skinDemo);skinDemo();
+new MutationObserver(skinDemo).observe(byId('status'),{childList:true,subtree:true,characterData:true});
+byId('cornerToggle').addEventListener('click',()=>{
+ const portal=byId('cornerPortal'),button=petCanvas.parentElement,corner=button.parentElement!==portal;
+ (corner?portal:document.querySelector('#tank .pets')).appendChild(button);
+ byId('cornerToggle').setAttribute('aria-pressed',String(corner));byId('cornerToggle').textContent=corner?'移回工作台':'移到页面右下角';
+});
+
+drawFish(byId('brandFish'),'lead');
+function overdue(key){
+  const newest=new Map();
+  for(const row of ledger)newest.set(row.id,row);
+  return [...newest.values()].filter(row=>row.state!=='已关闭'&&row[key]<cutoff);
+}
+function verify(key,candidates){
+  const seen=new Set(), expected=[];
+  for(const row of [...ledger].reverse()){
+    if(seen.has(row.id))continue;
+    seen.add(row.id);
+    if(row[key]>=cutoff||row.state==='已关闭')continue;
+    expected.push(row.id);
+  }
+  const ids=candidates.map(row=>row.id);
+  return ids.length===expected.length && new Set(ids).size===ids.length && expected.every(id=>ids.includes(id));
+}
+function addAction(label,fn,primary=false){
+  const b=document.createElement('button');b.className=primary?'primary':'choice';b.textContent=label;b.addEventListener('click',fn);byId('actions').append(b);
+  return b;
+}
+function state(next,status,title,explain,hint,who,speech){
+  const lostFocus=byId('actions').contains(document.activeElement);
+  phase=next; byId('actions').replaceChildren();
+  byId('status').textContent=status;byId('status').dataset.tone=['ask','held','error'].includes(next)?'ask':next==='done'?'done':'';
+  byId('title').textContent=title;byId('explain').textContent=explain;byId('hint').textContent=hint;
+  byId('tank').dataset.phase=next==='read'?'work':next;byId('waterLine').textContent=status;lastUpdate={who,speech};showUpdate();
+  byId('announce').textContent=status+'。'+title;
+  byId('roles').replaceChildren(...Object.keys(names).map((role,i)=>{
+    const li=document.createElement('li'),n=document.createElement('strong'),t=document.createElement('span');
+    n.textContent=names[role];t.textContent=tones[next][i];li.append(n,t);return li;
+  }));
+  if(lostFocus){byId('title').tabIndex=-1;byId('title').focus({preventScroll:true});}
+}
+function celebrate(){
+  if(quiet||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const t=byId('tank');clearTimeout(motionTimer);t.classList.remove('celebrate');void t.offsetWidth;t.classList.add('celebrate');
+  motionTimer=setTimeout(()=>t.classList.remove('celebrate'),1650);
+}
+function finish(){
+  const entries=overdue(rule);
+  if(!verify(rule,entries)){
+    result=null; state('error','需核查','两次核对的编号有差异','本次结果已暂停，请先核查示例明细。','周报将在编号对齐后生成。','reviewer','我拦下了一份对不上的结果。');
+    addAction('重新核对',check,true); return;
+  }
+  result={entries,key:rule};
+  state('done','已核对','周报好了，'+entries.length+' 项逾期','小橘查完了，点点按源行复算过。每项都能点开找回依据。','按'+rules[rule]+'判断，到期当天仍在期限内。','lead','这页对上啦。你点开就能用。');
+  addAction('打开周报',openReport,true);celebrate();
+}
+function check(){
+  state('check','复核中','正在复算编号','查表和复核分别计算，逐项比对异常编号。','你可以继续手上的事。','reviewer','同一件事跟进两次，我只给它数一次。');
+  timer=setTimeout(finish,900);
+}
+function chooseRule(key){rule=key;remembered=key;byId('forget').hidden=false;check();}
+function afterRead(){
+  if(scenario==='choice'&&!remembered){
+    const a=overdue('internal').length,b=overdue('partner').length;
+    state('ask','等你决定','这页按哪个日期算？','Q-021 的内部到期日为 12 月 3 日，供方承诺日为 12 月 7 日。两种口径相差 '+(a-b)+' 项。','只在本页记住你的选择，重新打开即清除。','reviewer','两份我都算好了。只差你定这一个口径。');
+    addAction('内部到期日 · '+a+' 项',()=>chooseRule('internal'),true);
+    addAction('供方承诺日 · '+b+' 项',()=>chooseRule('partner'));return;
+  }
+  rule=scenario==='choice'?remembered:'internal';check();
+}
+function read(){
+  state('read','查表中','正在读取示例台账','小橘会先合并相同编号，再交给点点复核。','同一编号采用最后一条跟进记录。','worker','交给我。你忙你的，我去翻台账。');
+  timer=setTimeout(afterRead,850);
+}
+function begin(which){
+  clearTimeout(timer);clearTimeout(motionTimer);byId('tank').classList.remove('celebrate');scenario=which;result=null;
+  document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.case===which)));
+  if(which==='locked'){
+    state('retry','正在重试','示例台账被占用','小橘先自己再读一次。','仍被占用时会保留任务，等文件恢复。','worker','台账还在忙，我再轻敲一次门。');
+    timer=setTimeout(()=>{
+      state('held','等文件恢复','台账还被占用','本轮自动重试已用完。文件恢复后，接着查表就行。','此处体验文件恢复，使用嵌入的虚构台账。','worker','我给你留好了位置，文件一回来就接着做。');
+      addAction('模拟文件恢复，继续',read,true);
+    },1050);return;
+  }
+  read();
+}
+function openReport(){
+  if(!result)return;
+  const {entries,key}=result;
+  byId('reportTitle').textContent='本周逾期异常 · '+entries.length+' 项';
+  byId('reportRule').textContent='截至 12 月 4 日，按'+rules[key]+'统计。相同编号以最后一条跟进为准，已关闭和到期当天的项目排除。';
+  byId('items').replaceChildren(...entries.map(row=>{
+    const li=document.createElement('li'),strong=document.createElement('strong'),small=document.createElement('small'),link=document.createElement('button');
+    strong.textContent=row.id+'　'+row.name;
+    const lines=ledger.filter(r=>r.id===row.id).map(r=>r.line).join('、');
+    small.textContent=rules[key]+' '+row[key].slice(5)+' · '+row.state+' · ';
+    link.className='evidence-link';link.textContent='源表第 '+lines+' 行';link.setAttribute('aria-label',row.id+' 对应源表第 '+lines+' 行');
+    link.addEventListener('click',()=>{
+      byId('source').open=true;
+      for(const tr of byId('rows').children)tr.classList.toggle('marked',tr.dataset.id===row.id);
+      const table=byId('source').querySelector('.table-scroll');table.setAttribute('aria-label',row.id+' 的跟进在第 '+lines+' 行。示例源表，可水平滚动');table.focus({preventScroll:true});table.scrollIntoView({block:'nearest'});
+    });
+    small.append(link);li.append(strong,small);return li;
+  }));
+  byId('proof').textContent='已核对 '+ledger.length+' 行跟进记录、'+new Set(ledger.map(r=>r.id)).size+' 个异常编号。两次计算得到同一组逾期编号。';
+  byId('rows').replaceChildren(...ledger.map(r=>{const tr=document.createElement('tr');tr.dataset.id=r.id;
+    for(const val of [r.line,r.id,r.internal.slice(5),r.partner.slice(5),r.state]){const td=document.createElement('td');td.textContent=val;tr.append(td);}return tr;
+  }));
+  byId('source').open=false;byId('source').querySelector('.table-scroll').setAttribute('aria-label','示例源表，可水平滚动');byId('report').showModal();
+}
+byId('quiet').addEventListener('click',()=>{
+  quiet=!quiet;document.body.classList.toggle('still',quiet);byId('quiet').setAttribute('aria-pressed',String(quiet));
+  if(quiet)clearGestures();
+  showUpdate();
+  byId('quiet').textContent=quiet?'安静模式 · 已开':'安静模式';byId('announce').textContent=quiet?'已收起动作，任务和待决定事项照常显示。':'已关闭安静模式，角色动作遵循系统动态偏好。';
+});
+byId('dance').addEventListener('click',()=>{
+  if(quiet||matchMedia('(prefers-reduced-motion: reduce)').matches){replyToTouch('lead','陪你碰个鳍。咱们安安静静地庆祝。');return;}
+  replyToTouch('lead','来，和小队碰个鳍！');celebrate();
+});
+for(const p of document.querySelectorAll('[data-pet]')){
+  p.addEventListener('animationend',event=>{if(event.animationName==='dance')p.classList.remove('patted');});
+  p.addEventListener('click',()=>{
+    const k=p.dataset.pet, i=Object.keys(names).indexOf(k);
+    if(phase==='idle')replyToTouch(k,{lead:'碰个鳍。你先忙，我在旁边。',worker:'我负责看台账。跟进了两次的，我会合起来。',reviewer:'喊我点点就好。每个数，我都替你找出处。'}[k]);
+    else replyToTouch(k,tones[phase][i]+'。');
+    if(!quiet&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      p.classList.remove('patted');void p.offsetWidth;p.classList.add('patted');
+    }
+  });
+}
+function clearGestures(){
+  clearTimeout(motionTimer);byId('tank').classList.remove('celebrate');
+  for(const p of document.querySelectorAll('.pet.patted'))p.classList.remove('patted');
+}
+matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{if(e.matches)clearGestures();});
+document.querySelectorAll('[data-case]').forEach(b=>b.addEventListener('click',()=>{begin(b.dataset.case);focusTask();}));
+byId('forget').addEventListener('click',()=>{remembered=null;byId('forget').hidden=true;document.querySelector('[data-case="choice"]').focus();byId('announce').textContent='本页记住的口径已清除。';});
+byId('closeReport').addEventListener('click',()=>byId('report').close());
+byId('printReport').addEventListener('click',()=>window.print());
+let restoreSource=null;
+window.addEventListener('beforeprint',()=>{if(byId('report').open&&restoreSource===null){restoreSource=byId('source').open;byId('source').open=true;}});
+window.addEventListener('afterprint',()=>{if(restoreSource!==null){byId('source').open=restoreSource;restoreSource=null;}});
+const initialSpeech=byId('speech').textContent;
+state('idle','待开始','本周有哪些异常逾期？','用示例台账生成一页清单。小队会合并同一编号的跟进记录，再逐项核对。','使用项目已有的内部到期日口径。','lead',initialSpeech);
+addAction('做一页周报',()=>begin('regular'),true);
+</script>
+</body></html>

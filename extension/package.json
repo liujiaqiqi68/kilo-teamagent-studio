@@ -3,7 +3,7 @@
   "displayName": "TeamAgent 协作舱",
   "description": "在本机 Kilo 分派多模型团队，用工作流验收交付、核对真实子会话并生成交接单。",
   "publisher": "teamagent-local",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -47,6 +47,10 @@
       {
         "command": "teamagentStudio.disableProject",
         "title": "TeamAgent: 停用本项目的本机集成"
+      },
+      {
+        "command": "teamagentStudio.planning",
+        "title": "TeamAgent: 规划岗位模型"
       }
     ],
     "menus": {

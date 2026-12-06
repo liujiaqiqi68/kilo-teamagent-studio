@@ -1,6 +1,10 @@
 "use strict";
 const captions={approval:"等你批准",question:"等你答复",busy:"执行中",finished:"已完成",failed:"遇到错误",retry:"重试中",incomplete:"待核对",waiting:"等待中",idle:"待派单",unknown:"待连接"};
 const api=acquireVsCodeApi();
+const fish=createFishCompanion(api,
+  member=>openDetails(member?{kind:"member",key:member,title:"需要关注的会话"}:null),
+  ()=>{const box=byId("workflow");if(!box.hidden){box.open=true;box.querySelector("summary").focus();box.scrollIntoView({block:"nearest"});}}
+);
 
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 let current=null,crewState={},sceneDirty=true,lastPainting=-1;
@@ -37,16 +41,23 @@ let decisionSession="";
 let menuSignature="",pendingWatch=null,attentionID="";
 const attentionButton=byId("attentionRoot");
 function fileCount(n){filesButton.textContent=n?"交付文件 · "+n:"登记文件"}
-const workflowStates={queued:"等待派发",dispatching:"正在派发",running:"执行中",passed:"验收通过",failed:"验收失败",blocked:"已阻断",uncertain:"结果待确认"};
+const workflowStates={checking:"核对岗位",queued:"等待派发",dispatching:"正在派发",running:"执行中",passed:"验收通过",failed:"验收失败",blocked:"已阻断",uncertain:"结果待确认"};
 function workflowState(state){return Object.hasOwn(workflowStates,state)?workflowStates[state]:"未识别的状态 "+String(state||"")}
 let workflowSignature="";
 let profilePair=null;
+byId("plannerSettings").onclick=()=>api.postMessage({type:"planning"});
 function showProfile(s){
  const panel=byId("profileRoutes"),pair=profilePair,routes=s?.routes||{};
  panel.hidden=!pair;
  if(!pair)return;
  const effort=v=>v===null?"模型默认":v===undefined?"沿用岗位档位":String(v);
  byId("profileLead").textContent=pair.lead+" · "+effort(pair.effort?.lead);
+ const planner=routes["role:teamagent-plan"];
+ const planRoute=pair.planning||planner?.personal||planner?.model||pair.planningEffective||pair.lead;
+ const fallback=Object.hasOwn(pair.effort||{},"planning")?pair.effort.planning:planRoute===pair.lead?pair.effort?.lead:pair.planningEffortEffective;
+ const currentPlanner=planner&&planner.personal===planRoute;
+ const shownPlannerEffort=currentPlanner?(planner.personalEffort||effort(planner.variant||undefined)):effort(fallback);
+ byId("profilePlanner").textContent=planRoute+" · "+shownPlannerEffort;
  byId("profileVision").textContent=pair.vision+" · "+effort(pair.effort?.vision);
  const review=routes.review,personalReview=Object.hasOwn(pair,"reviewEffective")?pair.reviewEffective:pair.review;
  const route=review?.reviewDisabled?null:(review?.personal??personalReview);
@@ -74,14 +85,17 @@ function showWorkflow(s){
  if(sig===workflowSignature)return;
  workflowSignature=sig;
  const n=value=>Number.isSafeInteger(value)&&value>=0?value:"—";
- byId("workflowOverview").textContent=(s.connection==="stale"?"上次读数 · ":"")+workflowState(flow.state)+" · 并发上限 "+n(flow.concurrency)+" · 派单预算已用 "+n(flow.dispatches)+"/"+n(flow.maxDispatches)+" 次";
- byId("workflowId").textContent="工作流 "+flow.id;
+ byId("workflowOverview").textContent=(s.connection==="stale"?"上次读数 · ":"运行记录 · ")+workflowState(flow.state)+(flow.auditStatus?" · "+flow.auditStatus:"")+" · 并发上限 "+n(flow.concurrency)+" · 派单预算已用 "+n(flow.dispatches)+"/"+n(flow.maxDispatches)+" 次";
+ byId("workflowId").textContent="工作流 "+flow.id+(flow.context?" · 原始任务 "+flow.context.bytes+" 字节 · "+flow.context.sha256.slice(0,12):"");
  const list=byId("workflowTasks");list.replaceChildren();
  for(const task of flow.tasks){
    if(!task||typeof task.id!=="string")continue;
    const li=element("li"),line=element("div","workflowLine"),state=element("span","workflowState",workflowState(task.state));
    state.dataset.state=task.state;line.append(element("b","",task.id),state);li.append(line);
    if(task.reason)li.append(element("p","",task.reason));
+   if(task.audit)li.append(element("small","", "复核结论 "+task.audit.decision));
+   if(task.inputs?.length)li.append(element("small","", "派工时完整读取 "+task.inputs.filter(f=>f.complete).length+" / "+task.inputs.length+" 份指定输入"));
+
    if(task.agent==="teamagent-review"&&task.route){
      const kind=routeUsable(flow.leadRoute)&&routeUsable(task.route)?(task.route===flow.leadRoute?"同模型路由复核":"不同路由复核"):"主控路由待核";
      li.append(element("p","",kind+" · "+task.route));
@@ -136,6 +150,7 @@ function deskView(s){
  selectRoot.disabled=s.connection==="stale"||s.connection==="offline";
 }
 selectRoot.onchange=()=>{
+ fish.switching();
  pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;decisionButton.disabled=true;exportButton.disabled=true;closeDecision();
  byId("workflow").hidden=true;byId("noDispatch").hidden=true;byId("adapterWarning").hidden=true;
  for(const id of ["planned","observed","done","failed","working","peak"])byId(id).textContent="—";
@@ -155,6 +170,7 @@ function present(s){
    if(!observed.has(row.id)||(row.ended||0)>=(observed.get(row.id).ended||0))observed.set(row.id,row);
  }
  const list=[...observed.values()];s.children=list;
+ if(pendingWatch!==null)fish.switching();else fish.update(s,list);
  const healthy=["ready","waiting","stale"].includes(s.connection),root=s.root;
  const source=byId("source");source.dataset.kind=s.connection;
  source.textContent=s.connection==="stale"?"上次读数 · 正在重连":s.connection==="ready"?"本机实时":s.connection==="waiting"?"本机已连接 · 等待派单":"连接中断";
@@ -185,7 +201,9 @@ function present(s){
  for(const e of events.slice(0,3)){const li=element("li");li.style.setProperty("--t",ROLE[e.x.role]?.t||"#95b4cb");
    li.append(element("small","",clockText(e.time)+" · "+(ROLE[e.x.role]?.name||"其他")+" · "+e.text));const t=element("div","line",childLabel(e.x));t.title=t.textContent;li.append(t);el.append(li)}
  if(!events.length){const li=element("li");li.append(element("small","","会话状态"),element("div","line",s.connection==="offline"?"等待连接恢复":"尚未收到子任务事件"));el.append(li)}
- byId("clock").textContent=s.connection==="stale"?"上次读数 "+clockText(s.at)+" · 等待恢复":"本机读数 "+clockText(s.at)+" · 自动刷新";
+ const lastUpdate=Number.isFinite(s.at)&&s.at>0?clockText(s.at):"";
+ if(lastUpdate)byId("clock").textContent=s.connection==="stale"?"上次读数 "+lastUpdate+" · 等待恢复":"本机读数 "+lastUpdate+" · 自动刷新";
+ else byId("clock").textContent=s.connection==="stale"?"等待读数恢复":"等待本机读数";
  if(byId("details").open)renderDetails();
 }
 function renderDetails(){
@@ -244,6 +262,17 @@ function showNotice(title,detail,reload=false,setup=false){
 window.addEventListener("message",event=>{
  const msg=event.data;
  if(!msg||typeof msg!=="object")return;
+ if(msg.type==="fish-pin-resolved"){
+   if(pendingWatch!==msg.requested)return;
+   pendingWatch=null;lastGood=null;
+   const s=msg.snapshot;
+   if(s?.mode==="live"&&s.watch===msg.selection&&Array.isArray(s.children)){lastGood=s;present(s);}
+   else present({mode:"live",connection:"stale",watch:msg.selection,root:null,children:[],routes:{},roots:[]});
+   return;
+ }
+ if(msg.type==="fish-character"){fish.applyCharacter(msg);return}
+ if(msg.type==="fish-desktop"){fish.host(msg);return}
+ if(msg.type==="fish-show-record"){fish.inspect(msg.navigation);return}
  if(msg.type==="decision-result"&&decisionSession===msg.id){if(msg.saved)closeDecision();else decisionSave.disabled=false;return}
  if(msg.type==="file-count"&&current?.root?.id===msg.id){current.fileCount=msg.count;fileCount(msg.count);return}
  if(msg.type==="profile"){

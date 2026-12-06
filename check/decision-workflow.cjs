@@ -1,15 +1,17 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict");
 const crypto=require("node:crypto"),fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path"),Module=require("node:module");
 
-const extension=path.resolve(process.argv[2]||path.join(__dirname,"../extension"));
-const output=path.resolve(process.argv[3]||path.join(__dirname,"../evidence"));
+const extension=lab.source(process.argv[2]||path.join(__dirname,"../extension"));
+const output=process.argv[3]?lab.exportTo(process.argv[3],true):lab.evidence();
 const A="ses_decision_AAAAAAAA",B="ses_decision_BBBBBBBB";
 const hash=data=>crypto.createHash("sha256").update(data).digest("hex");
 function deferred(){let release,enter;const wait=new Promise(r=>release=r),entered=new Promise(r=>enter=r);return {entered,release,pause:()=>{enter();return wait}}}
 
 (async()=>{
- const dir=await fs.mkdtemp(path.join(os.tmpdir(),"teamagent-decision-check-"));
+ const dir=lab.scratch("teamagent-decision-check-");
  const root=path.join(dir,"项目甲"),other=path.join(dir,"项目乙");
  await fs.mkdir(root);await fs.mkdir(other);await fs.mkdir(output,{recursive:true});
  const filename="核验单.csv",bytes="项目,证据\n轮班,6\n",digest=hash(bytes);

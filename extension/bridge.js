@@ -23,6 +23,13 @@ async function limited(items,limit,fn){
   await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{while(next<items.length){const i=next++;output[i]=await fn(items[i])}}));
   return output;
 }
+function reportedModelRoute(provider,model){
+  if(typeof provider!=="string"||typeof model!=="string"||!model||model!==model.trim()||
+     !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*$/u.test(provider)||
+     /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(model))return "";
+  const route=provider+"/"+model;
+  return route.length<=320?route:"";
+}
 function row(session,message,state,lead,capabilities){
   const info=message?.info||{}, time=info.time||{};
   const agent=lead?"teamagent":str(info.agent||session.agent||(/\(@([^\s()]+) subagent\)\s*$/.exec(session.title||"")||[])[1],100);
@@ -37,7 +44,7 @@ function row(session,message,state,lead,capabilities){
   const tool=(message?.parts||[]).filter(v=>v.type==="tool").at(-1);
   return {id:session.id,parent:session.parentID||"",role:roleKey(agent),agent,
     title:str((session.title||"").replace(/\s*\(@[^()\s]+ subagent\)\s*$/,"")),
-    state:status,model:info.providerID&&info.modelID?str(info.providerID+"/"+info.modelID,300):"",
+    state:status,model:reportedModelRoute(info.providerID,info.modelID),
     variant:str(info.variant,40),tool:str(tool?.tool,48),started:Number(session.time?.created)||0,
     updated:Math.max(Number(session.time?.updated)||0,Number(time.created)||0,Number(time.completed)||0),
     ended:["failed","finished"].includes(status)&&completed?completed:null};

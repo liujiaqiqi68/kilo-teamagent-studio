@@ -1,10 +1,12 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
 const {pathToFileURL}=require("node:url"),{openFeed}=require("../extension/host.cjs");
 const {requestTracker}=require("../extension/sdk-compat.cjs");
 const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
 (async()=>{
- const box=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"teamagent-observation-")));
+ const box=await fs.realpath(lab.scratch("teamagent-observation-"));
  process.env.LOCALAPPDATA=path.join(box,"private");
  const root=path.join(box,"project"),other=path.join(box,"other");await fs.mkdir(root);await fs.mkdir(other);
  const id="ses_rootSynthetic123",kid="ses_childSynthetic123",foreign="ses_foreignSynthetic123";
@@ -68,7 +70,7 @@ const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
   const result={status:"PASS",invalidOrForeignChildNeverMeansZero:true,malformedTreeShapes:invalid.length,subsequentValidTreeRecovers:true,
    errorAfterSuccessBlocksOldCompletion:true,newNativeStopRecovers:true,newUserTurnDoesNotInheritOldFailure:true,terminalFinishErrorWithoutErrorObjectFails:true,
    startupPendingQuestionAndPermissionRebuilt:true,repliedOneRetainsOther:true,crossProjectRequestsIgnored:true,stalePendingResponseDoesNotResurrectReply:true,missingOptionalListReportsEventOnly:true};
-  const out=path.resolve(__dirname,"../evidence/observer-boundaries.json");await fs.mkdir(path.dirname(out),{recursive:true});await fs.writeFile(out,JSON.stringify(result,null,2)+"\n");
+  const out=path.join(lab.evidence(),"observer-boundaries.json");await fs.mkdir(path.dirname(out),{recursive:true});await fs.writeFile(out,JSON.stringify(result,null,2)+"\n");
   console.log("Observer boundaries PASS",out);
  }finally{await stop();await feed.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

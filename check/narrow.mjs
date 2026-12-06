@@ -5,8 +5,10 @@ import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import assert from "node:assert/strict";
+import lab from "./testlab.cjs";
+lab.start(fileURLToPath(import.meta.url));
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"desk-narrow-")), profile=path.join(tmp,"browser");
+const tmp=lab.scratch("desk-narrow-"), profile=path.join(tmp,"browser");
 const idA="ses_sample_demo_AA0001", idB="ses_sample_demo_BB0002";
 const sampled=Date.UTC(2026,0,2,9,15);
 const title="组件库 · 发布检查";
@@ -31,7 +33,7 @@ if(checkWorkflow){
   {id:"发布登记",state:"blocked",reason:"等待签收核对通过"}]};
  state.compatibility={status:"limited",kiloVersion:"7.8.32",protocol:3,missingMethods:["session.status"],unknownEvents:[],unknownStates:[],invalidResponses:[]};
 }
-const evidence=path.join(root,"evidence");
+const evidence=lab.evidence();
 await fs.mkdir(evidence,{recursive:true});
 const nonce="layoutCheck42";
 const setup='<script nonce="'+nonce+'">window.testEvents=[];window.acquireVsCodeApi=()=>({postMessage:m=>window.testEvents.push(m)});</script>';
@@ -48,8 +50,8 @@ if(process.argv.includes("--source")){
 }else source=await fs.readFile(path.join(root,"extension/board.html"),"utf8");
 source=source.replaceAll("__SCRIPT_NONCE__",nonce);
 const file=path.join(tmp,"panel.html");await fs.writeFile(file,source.replace("</head>",setup+"</head>").replace("</body>",live+"</body>"));
-const chrome=process.argv[2];assert(chrome,"Pass the path to Chrome");
-const child=spawn(chrome,["--headless","--disable-gpu","--disable-background-networking","--disable-extensions","--no-first-run","--no-default-browser-check","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"about:blank"],{windowsHide:true,stdio:"ignore"});
+const chrome=lab.program(process.argv[2],"chrome.exe");
+const child=spawn(chrome,["--headless","--disable-gpu","--disable-background-networking","--disable-extensions","--disk-cache-dir="+path.join(tmp,"disk-cache"),"--crash-dumps-dir="+path.join(tmp,"crash-dumps"),"--no-first-run","--no-default-browser-check","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"about:blank"],{windowsHide:true,stdio:"ignore"});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn,timeout=12000){const end=Date.now()+timeout;while(Date.now()<end){try{const value=await fn();if(value)return value}catch{}await wait(75)}throw Error("layout check timed out")}
 let ws;

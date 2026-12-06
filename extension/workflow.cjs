@@ -7,7 +7,9 @@ const os = require("node:os");
 const net = require("node:net");
 const {routeOK}=require("./personal.cjs");
 
-const MAX_PLAN = 128 * 1024;
+const MAX_PLAN = 1024 * 1024;
+const specialties=Object.freeze({planning:"teamagent-plan",vision:"teamagent-vision",implementation:"teamagent-api",frontend:"teamagent-web",review:"teamagent-review"});
+const imagePath=name=>/\.(?:png|jpe?g|webp|gif)$/i.test(name);
 const MAX_ARTIFACT = 16 * 1024 * 1024;
 const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const validSession = id => typeof id === "string" && /^ses_[A-Za-z0-9_-]{8,120}$/.test(id);
@@ -40,12 +42,21 @@ function validatePlan(raw, {native = false} = {}) {
   const tasks = raw.tasks.map(t => {
     ensure(t && validId(t.id) && !ids.has(t.id), "任务编号无效或重复");
     ids.add(t.id);
-    ensure(typeof t.agent === "string" && /^teamagent-[\p{L}\p{N}_-]{1,72}$/u.test(t.agent), "工作流只接受 TeamAgent 子岗位");
-    ensure(typeof t.prompt === "string" && t.prompt.trim() && t.prompt.length <= 8000, "需要具体的任务指令");
+    if(t.kind!==undefined)ensure(Object.hasOwn(specialties,t.kind),"未知的岗位专长");
+    const agent=t.agent??specialties[t.kind];
+    ensure(!t.kind || t.agent===undefined || agent===specialties[t.kind],"岗位与指定专长不一致");
+    ensure(typeof agent === "string" && /^teamagent-[\p{L}\p{N}_-]{1,72}$/u.test(agent), "工作流只接受 TeamAgent 子岗位");
+    ensure(typeof t.prompt === "string" && t.prompt.trim() && Buffer.byteLength(t.prompt) <= MAX_PLAN, "需要具体的任务指令");
     const deps = t.dependsOn === undefined ? [] : t.dependsOn;
     ensure(Array.isArray(deps) && deps.length <= 100 && deps.every(validId) && new Set(deps).size === deps.length, "任务依赖无效");
-    const rules = native && t.checks === undefined ? [] : t.checks;
-    ensure(Array.isArray(rules) && (native || rules.length >= 1) && rules.length <= 12, "每项任务需要 1 至 12 项可执行的验收条件");
+    if(t.inputs!==undefined)ensure(Array.isArray(t.inputs)&&t.inputs.length<=100,"每个岗位最多接受100项明确来源");
+    const inputs=(t.inputs||[]).map(localName);
+    ensure(new Set(inputs.map(n=>n.toLowerCase())).size===inputs.length,"输入文件重复");
+    const kind=t.kind || ({ "teamagent-vision":"vision", "teamagent-plan":"planning", "teamagent-review":"review" })[agent];
+    if(kind==="vision")ensure(inputs.some(imagePath),"视觉任务至少要有一份原图输入");
+    const qualitative=["planning","vision","review"].includes(kind);
+    const rules = (native || qualitative) && t.checks === undefined ? [] : t.checks;
+    ensure(Array.isArray(rules) && (native || qualitative || rules.length >= 1) && rules.length <= 12, "每项任务需要 1 至 12 项可执行的验收条件");
     const checks = rules.map(c => {
       ensure(c && typeof c === "object", "验收条件无效");
       const result = {path: localName(c.path)};
@@ -71,7 +82,9 @@ function validatePlan(raw, {native = false} = {}) {
       }
       return result;
     });
-    const task = {id:t.id, agent:t.agent, prompt:t.prompt, dependsOn:[...deps], checks};
+    const task = {id:t.id, agent, prompt:t.prompt, dependsOn:[...deps], checks};
+    if(kind)task.kind=kind;
+    if(inputs.length)task.inputs=inputs;
     if (t.timeoutMs !== undefined) task.timeoutMs = integer(t.timeoutMs, 100, 86400000, "单项超时范围无效");
     return task;
   });
@@ -83,16 +96,17 @@ function validatePlan(raw, {native = false} = {}) {
     visited.add(next.id);
   }
   if (own(raw,"requireDifferentReview")) ensure(typeof raw.requireDifferentReview === "boolean","复核标识无效");
-  if(raw.requireDifferentReview){
+  if(raw.requireDifferentReview || (!native && tasks.length>1 && tasks.some(t=>t.kind))){
     const reviewers=tasks.filter(t=>t.agent==="teamagent-review");
     ensure(reviewers.length>0,"严格复核计划至少需要一个复核岗位");
     const reviewed=allAncestors(tasks,reviewers.map(t=>t.id));
     ensure(tasks.every(t=>t.agent==="teamagent-review" || reviewed.has(t.id)),"严格复核必须覆盖每个业务任务及其前置依赖");
   }
+  if(raw.sharedContext!==undefined)ensure(typeof raw.sharedContext==="string","共享背景必须是文本");
   return {id:raw.id, concurrency:integer(raw.concurrency ?? Math.min(tasks.length, 50), 1, 50, "并发范围是 1 至 50"),
     maxDispatches:integer(raw.maxDispatches ?? tasks.length, 1, 100, "派单预算范围是 1 至 100"),
     timeoutMs:integer(raw.timeoutMs ?? 900000, 100, 86400000, "流程超时范围无效"),
-    requireDifferentReview:raw.requireDifferentReview === true, tasks};
+    requireDifferentReview:raw.requireDifferentReview === true, tasks,...(raw.sharedContext?{sharedContext:raw.sharedContext}:{})};
 }
 function bytesAt(root, name, limit = MAX_ARTIFACT) {
   let current = root;
@@ -146,13 +160,23 @@ function pinSources(root, plan) {
       return parent.checks.some(rule=>rule.path.toLowerCase()===name.toLowerCase()) || generatedBefore(parent,name,seen);
     });
   }
-  for(const t of plan.tasks)for(const c of t.checks){
-    const name=c.equalsFrom?.path;
-    if(!name || sources.has(name) || generatedBefore(t,name))continue;
-    try { sources.set(name,hash(bytesAt(root,name))); }
-    catch { sources.set(name,null); }
+  for(const t of plan.tasks){
+    const names=[...(t.inputs||[]),...t.checks.map(c=>c.equalsFrom?.path)];
+    if(t.agent==="teamagent-review")names.push(...t.checks.map(c=>c.path));
+    for(const name of names){
+      if(!name || sources.has(name) || generatedBefore(t,name))continue;
+      try { sources.set(name,hash(bytesAt(root,name))); }
+      catch { sources.set(name,null); }
+    }
   }
   return Object.fromEntries(sources);
+}
+function checkContextFiles(sources,plan,...contexts){
+  const inputs=new Set(plan.tasks.flatMap(t=>t.inputs||[]));
+  for(const ref of contexts.flatMap(c=>c?.attachments||[])){
+    const found=ref.sha256&&[...inputs].some(name=>(!ref.path||name===ref.path)&&sources[name]===ref.sha256);
+    ensure(found,"用户原始附件尚未由岗位绑定至同一份项目文件；请将原件放入项目，在 inputs 中列出并重新开工");
+  }
 }
 function beforeDispatch(root, task) {
   const baseline = {};
@@ -214,12 +238,21 @@ function persist(file, record) {
     try { fs.unlinkSync(temp); } catch (e) { if (e.code!=="ENOENT") throw e; }
   }
 }
+function priorAuditMissing(record){
+  return record.protocol!==2 && record.plan.tasks.some(t=>t.agent==="teamagent-review");
+}
 function summary(record) {
   if (!record) return null;
   const {id,concurrency,maxDispatches}=record.plan;
-  return {id,concurrency,maxDispatches,dispatches:record.dispatches,state:record.state,leadRoute:record.leadRoute,
-    deadline:record.deadline,tasks:record.rows.map(({id,state,childId,reason,evidence,route},i) =>
-      ({id,state,childId,reason,evidence,route,agent:record.plan.tasks[i].agent}))};
+  const reviews=record.rows.filter((_,i)=>record.plan.tasks[i].agent==="teamagent-review");
+  const auditStatus=priorAuditMissing(record)?"旧版复核待核":!reviews.length?"仅岗位或文件核验":reviews.every(r=>r.state==="passed"&&r.audit?.decision==="PASS")?"复核通过":reviews.some(r=>r.state==="failed"||r.state==="blocked")?"复核未通过":"等待复核";
+  return {id,concurrency,maxDispatches,auditStatus,dispatches:record.dispatches,state:record.state,leadRoute:record.leadRoute,
+    deadline:record.deadline,context:record.context?{messageID:record.context.messageID,sha256:record.context.sha256,bytes:record.context.bytes}:null,
+    ...(record.confirmation?{confirmation:{messageID:record.confirmation.messageID,sha256:record.confirmation.sha256,bytes:record.confirmation.bytes}}:{}),
+    ...(priorAuditMissing(record)?{state:"blocked",legacyReviewUnverified:true}:{}),
+    tasks:record.rows.map(({id,state,childId,reason,evidence,route,variant,inputs,audit},i) =>
+      ({id,state,childId,reason,evidence,route,variant,inputs,audit,agent:record.plan.tasks[i].agent,
+        ...(priorAuditMissing(record)&&record.plan.tasks[i].agent==="teamagent-review"&&state==="passed"?{state:"blocked",reason:"1.5 原记录仅核验文件，需另开团队会话复核意见"}:{})}))};
 }
 async function lockRun(file) {
   const key=hash(file.toLowerCase()).slice(0,32);
@@ -241,20 +274,76 @@ function bounded(operation,deadline,signal) {
     }).then(resolve,reject);
   }).finally(()=>{clearTimeout(timer);signal?.removeEventListener("abort",stop)});
 }
+function assignment(record,task){
+  const dependencies=allAncestors(record.plan.tasks,task.dependsOn);
+  const upstream=record.rows.filter(row=>dependencies.has(row.id)).map(row=>({
+    id:row.id, agent:record.plan.tasks.find(t=>t.id===row.id).agent, route:row.route,
+    evidence:row.evidence||[], inputs:row.inputs||[], result:row.result||""
+  }));
+  const required=new Set(task.inputs||[]);
+  if(task.agent==="teamagent-review"){
+    for(const check of task.checks){required.add(check.path);if(check.equalsFrom)required.add(check.equalsFrom.path)}
+    for(const item of upstream)for(const file of [...item.evidence,...item.inputs])required.add(file.path);
+  }
+  return {taskId:task.id,workflowId:record.plan.id,context:record.context||null,confirmation:record.confirmation||null,shared:record.plan.sharedContext||"",
+    upstream,required:[...required],review:task.agent==="teamagent-review"};
+}
+function reviewVerdict(text,taskId,required) {
+  const lines=String(text||"").trim().split(/\r?\n/);
+  const markers=lines.filter(line=>line.startsWith("TEAMAGENT_AUDIT "));
+  if(markers.length!==1 || lines.filter(line=>line.trim()).length!==1 || lines.at(-1)!==markers[0])return {decision:"UNVERIFIED",reason:"缺少唯一的最终复核回执"};
+  let value;
+  try{
+    const raw=markers[0].slice("TEAMAGENT_AUDIT ".length);
+    value=JSON.parse(raw);
+    const keys=new Set();
+    // In valid JSON only an object key is immediately followed by a colon.
+    // Scan complete string tokens so escaped quotes and key-like reason text are harmless.
+    for(const token of raw.matchAll(/("(?:\\[\s\S]|[^"\\])*")\s*(:)?/g)){
+      if(!token[2])continue;
+      const key=JSON.parse(token[1]);
+      if(keys.has(key)||!["taskId","decision","reason","evidence"].includes(key))throw Error("key");
+      keys.add(key);
+    }
+    if(value?.evidence!==undefined && (!Array.isArray(value.evidence)||value.evidence.some(x=>typeof x!=="string")))throw Error("evidence");
+  }catch{return {decision:"UNVERIFIED",reason:"复核回执格式错误、字段重复或含未知字段"}}
+  if(value?.taskId!==taskId||!["PASS","REVISE","BLOCKED"].includes(value.decision)||typeof value.reason!=="string"||!value.reason.trim())
+    return {decision:"UNVERIFIED",reason:"复核回执缺少匹配的任务编号、结论或理由"};
+  if(value.decision==="PASS" && (!Array.isArray(value.evidence)||required.some(n=>!value.evidence.includes(n))))
+    return {decision:"UNVERIFIED",reason:"通过回执未列全指定文件证据"};
+  return {decision:value.decision,reason:value.reason.trim(),evidence:Array.isArray(value.evidence)?value.evidence.filter(e=>required.includes(e)):[]};
+}
 function outcome(row,task,result,record,root) {
   if(result?.state==="failed")return Object.assign(row,{state:"failed",reason:"Kilo 子会话返回运行错误"});
   if(result?.state!=="finished")return Object.assign(row,{state:"uncertain",reason:"子会话缺少可确认的结束回执，已停止重复派单"});
   if(!Number.isFinite(result.completedAt))return Object.assign(row,{state:"uncertain",reason:"缺少本次子任务的结束时间"});
   if(result.completedAt>Math.min(row.deadline,record.deadline))return Object.assign(row,{state:"failed",reason:"子会话在验收时限之后才完成"});
+  if(result.compacted)return Object.assign(row,{state:"uncertain",reason:"Kilo 报告本次子任务上下文压缩，完整资料同轮可见性待核；请按证据分项验收"});
   if (routeOK(result.route)) row.route=result.route;
   if(row.expectedRoute && row.route!==row.expectedRoute)
     return Object.assign(row,{state:"failed",reason:"实际模型回执不完整或与派工时的岗位路由不符"});
   if(record.strictReview && task.agent==="teamagent-review" &&
      (!record.leadRoute || !row.route || row.route===record.leadRoute))
     return Object.assign(row,{state:"failed",reason:"复核与主控缺少可区别的实际模型路由"});
+  const ticket=assignment(record,task);
+  if(typeof result.variant==="string")row.variant=result.variant;
+  if(row.expectedVariant && row.expectedVariant!==row.variant)
+    return Object.assign(row,{state:"failed",reason:"本轮 Kilo 回执的思考档位缺失或与派工选择不符"});
+  // The adapter verifies Kilo read receipts for this exact dispatched user message.
+  const reads=Array.isArray(result.inputs)?result.inputs:[];
+  row.inputs=reads;
+  if(ticket.review){
+    row.audit=reviewVerdict(result.finalText??result.text,task.id,[...ticket.required,...task.dependsOn.map(id=>"task:"+id)]);
+    if(row.audit.decision!=="PASS")return Object.assign(row,{state:"failed",reason:"复核 "+row.audit.decision+" · "+row.audit.reason});
+  }
+  if(ticket.required.some(name=>!reads.some(r=>r.path===name&&r.complete===true&&r.sha256===row.inputHashes?.[name])))
+    return Object.assign(row,{state:"failed",reason:"指定输入缺少本轮完整读取证据或原文件已变化"});
+  if((task.kind==="planning"||task.kind==="vision")&&!result.text?.trim())return Object.assign(row,{state:"failed",reason:"专业岗位缺少可交接的观察或规划结果"});
+  if(result.text && !ticket.review)row.result=result.text;
+  if(ticket.review && !ticket.required.length && !task.dependsOn.length)return Object.assign(row,{state:"failed",reason:"本次复核缺少指定证据文件或待核对的上游交付"});
   const check=inspect(root,task,row.baseline || {}, record.sources);
   if(check.reason)return Object.assign(row,{state:"failed",reason:check.reason});
-  return Object.assign(row,{state:"passed",reason:"子会话结束，文件验收通过",evidence:check.evidence});
+  return Object.assign(row,{state:"passed",reason:ticket.review?"复核通过，文件和读证回执已核对":task.checks.length?"子会话结束，文件验收通过":"专业结论已返回，输入已核对",evidence:check.evidence});
 }
 function confirmGates(record,root,only) {
   const rows=new Map(record.rows.map(r=>[r.id,r]));
@@ -262,7 +351,11 @@ function confirmGates(record,root,only) {
     const row=record.rows[index];
     if(row.state!=="passed" || (only && !only.has(t.id)))continue;
     const check=inspect(root,t,row.baseline||{}, record.sources);
-    if(check.reason || JSON.stringify(check.evidence)!==JSON.stringify(row.evidence)){
+    let inputsCurrent=true;
+    for(const r of row.inputs||[]){
+      try{if(hash(bytesAt(root,r.path))!==r.sha256)inputsCurrent=false}catch{inputsCurrent=false}
+    }
+    if(!inputsCurrent || check.reason || JSON.stringify(check.evidence)!==JSON.stringify(row.evidence)){
       Object.assign(row,{state:"failed",reason:"已验收的文件或来源指纹发生变化"});
     }
   }
@@ -280,6 +373,8 @@ function confirmGates(record,root,only) {
 }
 async function runWorkflow({root,session,plan,adapter,signal}) {
   const file=ledgerFile(root,session);
+  const historic=readLedger(file);
+  if(historic&&historic.protocol!==2)return summary(historic);
   const parsed=validatePlan(plan),digest=hash(JSON.stringify(parsed));
   let unlock;
   for(let i=0;i<60&&!unlock;i++){
@@ -300,16 +395,22 @@ async function runWorkflow({root,session,plan,adapter,signal}) {
     ensure(!readLedger(file+".plan")?.intents?.length, "本会话已经进行了原生派单；请在新团队会话启动受控流程");
     const declared=readLedger(file+".plan");
     if(declared?.source==="declared")ensure(declared.digest===digest,"文件与本会话已冻结的计划不同，已停止派单");
+    if(rec&&priorAuditMissing(rec))return summary(rec);
     if(rec)ensure(rec.version===1&&rec.session===session&&rec.digest===digest,
       "本会话已有另一份冻结计划；打开新团队会话可执行新计划");
     else {
-      rec={version:1,session,plan:parsed,sources:pinSources(root,parsed),digest,state:"running",
+      const context=declared?.context||adapter.taskContext||null;
+      const confirmation=adapter.taskContext&&context?.messageID!==adapter.taskContext.messageID?adapter.taskContext:null;
+      const sources=declared?.sources||pinSources(root,parsed);
+      checkContextFiles(sources,parsed,context,confirmation);
+      rec={version:1,protocol:2,session,context,confirmation,plan:parsed,sources,digest,state:"running",
         leadRoute:adapter.leadRoute||"",strictReview:parsed.requireDifferentReview||adapter.enforceReviewDiversity!==false,deadline:Date.now()+parsed.timeoutMs,dispatches:0,
         rows:parsed.tasks.map(t=>({id:t.id,state:"queued"}))};
       persist(file,rec);
     }
     const save=()=>persist(file,rec);
     const rows=new Map(rec.rows.map(r=>[r.id,r]));
+    for(const row of rec.rows)if(row.state==="checking"&&!row.dispatchKey)row.state="queued";
     confirmGates(rec,root);
     // An interrupted process might have submitted a request before it could save the reply.
     // Only inspect the original child. Never create a replacement for uncertain delivery.
@@ -321,7 +422,7 @@ async function runWorkflow({root,session,plan,adapter,signal}) {
         const correlated=await bounded(()=>adapter.findChild(task,row.dispatchKey),Date.now()+5000,signal);
         if(validSession(correlated)){row.childId=correlated;save()}
       }catch{}
-      if(row.childId)try {result=await bounded(()=>adapter.lookup(row.childId,task,row.messageID),Date.now()+5000,signal)}catch{}
+      if(row.childId)try {result=await bounded(()=>adapter.lookup(row.childId,task,row.messageID,assignment(rec,task)),Date.now()+5000,signal)}catch{}
       if(row.phase==="creating" && result?.state==="empty" && row.childId){
         if(!signal?.aborted && Date.now()<Math.min(row.deadline,rec.deadline)){
           // A child ID must be written with phase=prompting before this scheduler can send any prompt.
@@ -337,7 +438,7 @@ async function runWorkflow({root,session,plan,adapter,signal}) {
     async function promptOriginal(row,task){
       row.phase="prompting";row.state="running";save();
       try{
-        const result=await bounded(()=>adapter.prompt(row.childId,task,row.messageID),Math.min(row.deadline,rec.deadline),signal);
+        const result=await bounded(()=>adapter.prompt(row.childId,task,row.messageID,assignment(rec,task)),Math.min(row.deadline,rec.deadline),signal);
         outcome(row,task,result,rec,root);
       }catch{
         Object.assign(row,{state:"uncertain",reason:"指令提交后超时或中断；正在保留原子会话以核对回执"});
@@ -346,9 +447,30 @@ async function runWorkflow({root,session,plan,adapter,signal}) {
       save();
     }
     async function execute(task,row){
-      try{row.baseline=beforeDispatch(root,task)}
-      catch{Object.assign(row,{state:"failed",reason:"派单前无法安全读取验收文件"});save();return}
+      // Reserve the slot synchronously; any capability check happens before a child is created.
+      const ticket=assignment(rec,task);
+      if(adapter.preflight){
+        row.state="checking";save();
+        let problem;try{problem=await bounded(()=>adapter.preflight(task,ticket),rec.deadline,signal)}catch{problem="岗位能力暂时无法核对，尚未创建子会话"}
+        if(problem){Object.assign(row,{state:"failed",reason:problem});save();return}
+        if(signal?.aborted||Date.now()>=rec.deadline||rec.dispatches>=parsed.maxDispatches){Object.assign(row,{state:"blocked",reason:"派单前已取消、超时或预算用尽"});save();return}
+      }
+      try{
+        row.baseline=beforeDispatch(root,task);
+        const hashes=new Map();
+        for(const name of ticket.required){
+          const actual=hash(bytesAt(root,name));
+          const prior=ticket.upstream.flatMap(item=>[...item.evidence,...item.inputs]).filter(f=>f.path===name);
+          if((own(rec.sources,name)&&rec.sources[name]!==actual) || prior.some(f=>f.sha256!==actual)){
+            Object.assign(row,{state:"failed",reason:"输入与整项任务开工时的原件或已验收的上游指纹不符"});save();return;
+          }
+          hashes.set(name,actual);
+        }
+        row.inputHashes=Object.fromEntries(hashes);
+      }
+      catch{Object.assign(row,{state:"failed",reason:"派单前指定的输入或验收文件无法安全读取"});save();return}
       row.expectedRoute=adapter.expectedRoute?.(task)||"";
+      row.expectedVariant=adapter.expectedVariant?.(task);
       row.deadline=Math.min(rec.deadline,Date.now()+(task.timeoutMs||parsed.timeoutMs));
       row.dispatchKey=crypto.randomUUID();
       row.messageID="msg_"+Date.now().toString(16).padStart(12,"0")+crypto.randomBytes(12).toString("hex");
@@ -412,12 +534,12 @@ async function updateNativePlan(file, change) {
     return planSummary(file);
   } finally { await unlock(); }
 }
-function registerNativePlan(file,raw) {
+function registerNativePlan(file,raw,context=null,root=null) {
   const plan=validatePlan(raw,{native:true});
   const digest=hash(JSON.stringify(plan));
   return updateNativePlan(file,old=>{
     if(old){ensure(old.digest===digest,"会话已有另一份计划或派单意向");return old}
-    return {id:plan.id,source:"declared",digest,intents:[],
+    return {id:plan.id,source:"declared",digest,context,...(root?{sources:pinSources(root,plan)}:{}),intents:[],
       tasks:plan.tasks.map(({id,agent,dependsOn})=>({id,agent,dependsOn}))};
   });
 }
@@ -443,4 +565,4 @@ async function recordNativeChild(file,callID,childId){
     return current;
   });
 }
-module.exports={recordNativeChild,planSummary,registerNativePlan,registerIntent,runWorkflow,validatePlan,ledgerFile,readLedger,summary,bytesAt,validSession,MAX_PLAN};
+module.exports={localName,imagePath,reviewVerdict,recordNativeChild,planSummary,registerNativePlan,registerIntent,runWorkflow,validatePlan,ledgerFile,readLedger,summary,bytesAt,validSession,MAX_PLAN};

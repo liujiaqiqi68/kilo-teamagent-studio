@@ -1,4 +1,7 @@
 """Compare the same release workload against the VSIX extracted from an actual offline kit."""
+import testlab
+testlab.start(__file__)
+from materials import local_input
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -7,7 +10,6 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import tempfile
 import time
 from zipfile import ZipFile
 import fixture
@@ -18,8 +20,12 @@ parser=argparse.ArgumentParser()
 parser.add_argument("--kit", type=Path, required=True)
 parser.add_argument("--kilo", type=Path, required=True)
 parser.add_argument("--out", type=Path, required=True)
+parser.add_argument("--fleet-workers",type=int,choices=range(5,51),default=12,metavar="5..50")
 args=parser.parse_args()
-box=Path(tempfile.mkdtemp(prefix="team-release-workflow-")).resolve()
+args.kilo,args.kit=map(local_input,(args.kilo,args.kit))
+args.out=testlab.export_to(args.out)
+workers=args.fleet_workers
+box=testlab.scratch("team-release-workflow-")
 project=box/"workspace"
 project.mkdir()
 env=make_env(box)
@@ -40,13 +46,13 @@ print("Kilo test",version,box,flush=True)
 def relative_plan(case):
     rows=[]
     if case=="fleet":
-        for number in range(12):
+        for number in range(workers):
             key=f"shard-{number:02}"
             gate={"path":key+"-result.json","pointer":"/count","equalsFrom":{"path":key+"-source.json","pointer":"/count"},"fresh":True}
             rows.append({"id":key,"agent":"teamagent-api" if number%2==0 else "teamagent-web",
                          "prompt":"LAB-SHARD "+key,"checks":[gate]})
         rows.append({"id":"audit","agent":"teamagent-review","prompt":"LAB-FINAL-REVIEW",
-                     "dependsOn":[r["id"] for r in rows],"checks":[{k:v for k,v in r["checks"][0].items() if k!="fresh"} for r in rows]})
+                     "dependsOn":[r["id"] for r in rows],"checks":[{k:v for k,v in r["checks"][0].items() if k!="fresh"} for r in rows] if workers<=12 else []})
         return {"id":"parallel-shards","timeoutMs":90000,"requireDifferentReview":True,"tasks":rows}
     for tag,agent,name in [("A","api","result"),("B","web","side"),("C","review","result")]:
         check={"path":case+"-"+name+".json","pointer":"/n"}
@@ -75,9 +81,21 @@ class Scenario(fixture.Fixture):
         tools={t["function"]["name"] for t in body.get("tools",[])}
         if not tools:
             return "Local release exercise",[]
-        prompts=" ".join(str(m.get("content","")) for m in msgs if m["role"]=="user")
+        def text_parts(content):
+            return content if isinstance(content,str) else "\n".join(p.get("text","") for p in content or [] if isinstance(p,dict))
+        prompts="\n".join(text_parts(m.get("content","")) for m in msgs if m["role"]=="user")
         earlier=[tc["function"]["name"] for m in msgs for tc in m.get("tool_calls",[])]
         results=" ".join(str(m.get("content","")) for m in msgs if m["role"]=="tool")
+        if "TEAMAGENT_AUDIT" in prompts and re.search(r"本岗工作指令\s+LAB-(FINAL-REVIEW|WORK (?:wrong|right) C)",prompts):
+            case,tag=("fleet","audit") if "LAB-FINAL-REVIEW" in prompts else ("right" if "LAB-WORK right C" in prompts else "wrong","C")
+            with self.lock:self.trace.append((case,tag,route,"request",time.monotonic()))
+            ref=re.search(r"证据清单为 (\[.*?\])。",prompts)
+            assert ref
+            refs=json.loads(ref[1]);files=[n for n in refs if not n.startswith("task:")]
+            done={json.loads(tc["function"]["arguments"]).get("filePath") for m in msgs for tc in m.get("tool_calls",[]) if tc["function"]["name"]=="read"}
+            remaining=[n for n in files if str(project/n) not in done]
+            if remaining:return "",[fixture.tool("read",filePath=str(project/n)) for n in remaining[:8]]
+            return "TEAMAGENT_AUDIT "+json.dumps({"taskId":tag,"decision":"PASS","reason":"Inspected requested files.","evidence":refs}),[]
         shard=re.search(r"LAB-SHARD (shard-\d\d)",prompts)
         if shard:
             key=shard[1]
@@ -159,7 +177,7 @@ try:
     # Isolate routing/latency from Kilo's interactive first-Git-snapshot timeout.
     conf=project/"kilo.json";cfg=json.loads(conf.read_bytes());cfg["snapshot"]=False;conf.write_text(json.dumps(cfg),encoding="utf8")
     (project/"source.json").write_text('{"value":42}',encoding="utf8")
-    for n in range(12):
+    for n in range(workers):
         (project/f"shard-{n:02}-source.json").write_text(json.dumps({"count":263*n+37}),encoding="utf8")
     setup="""const p=require('node:path');const [ext,project]=process.argv.slice(1);
 (async()=>{const team=require(p.join(ext,'team.cjs')), host=require(p.join(ext,'host.cjs'));
@@ -218,7 +236,7 @@ require(p.join(ext,'host.cjs')).openFeed(project,{onState:publish,onWaiting:()=>
             row.update({"declared_before_work":2,"actual_registered_review_receipts":len(snap["plan"]["reviews"])})
         elif case=="fleet":
             workflow=snap["workflow"]
-            assert workflow["state"]=="passed" and workflow["dispatches"]==len(children)==13
+            assert workflow["state"]=="passed" and workflow["dispatches"]==len(children)==workers+1
             assert {t["childId"] for t in workflow["tasks"]}=={c["id"] for c in children}
             assert all(t["state"]=="passed" for t in workflow["tasks"])
             assert {x["route"] for x in facts if x["role"]=="teamagent-review"}=={"lab-b/vision-demo"}
@@ -227,11 +245,11 @@ require(p.join(ext,'host.cjs')).openFeed(project,{onState:publish,onWaiting:()=>
             for event in sorted((x for x in events if x[1]!="audit"),key=lambda x:x[4]):
                 active+=1 if event[3]=="request" else -1
                 peak=max(active,peak)
-            assert active==0 and 4<peak<=12,(peak,events)
+            assert active==0 and 4<peak<=workers,(peak,events)
             assert min(x[4] for x in events if x[1]=="audit")>=max(x[4] for x in events if x[1]!="audit")
-            for n in range(12):
+            for n in range(workers):
                 assert json.loads((project/f"shard-{n:02}-result.json").read_bytes())=={"count":263*n+37}
-            row.update({"native_child_sessions":13,"workers_with_distinct_inputs_and_verified_outputs":12,
+            row.update({"native_child_sessions":workers+1,"workers_with_distinct_inputs_and_verified_outputs":workers,
                         "overlapping_worker_intervals_peak":peak,"review_after_all_outputs":True})
         else:
             assert json.loads((project/(case+"-result.json")).read_bytes())["n"]==(41 if case=="wrong" else 42)

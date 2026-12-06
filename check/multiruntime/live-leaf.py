@@ -1,15 +1,20 @@
 """Exercise completed-leaf discovery on an official runtime with one synthetic project/profile."""
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import testlab
+testlab.current()
 import json, os, socket, subprocess, sys, time, signal
 base_dir,src,exe=map(Path,sys.argv[1:4])
 observe_seconds=int(sys.argv[4]) if len(sys.argv)>4 else 18
-sys.path.insert(0,str(src/"check"))
+testlab.inside_run(base_dir)
+testlab.on_d(src)
+testlab.on_d(exe)
 import fixture
 from lab import make_env, configure
 project=base_dir/"project"; project.mkdir()
 f=fixture.Fixture(project,2); f.start()
 env=make_env(base_dir)
-for key in ("TEMP","TMP"):env[key]=str(base_dir)
 env["PYTHONDONTWRITEBYTECODE"]="1"
 def model(_,body):
     msgs=body["messages"]

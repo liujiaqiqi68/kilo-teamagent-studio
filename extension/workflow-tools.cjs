@@ -1,9 +1,11 @@
 "use strict";
 
 const fs = require("node:fs");
+const crypto=require("node:crypto");
 const {readPair,routeOK}=require("./personal.cjs");
 const path = require("node:path");
-const {planSummary,registerNativePlan,registerIntent,recordNativeChild,runWorkflow,validatePlan,ledgerFile,readLedger,summary,bytesAt,validSession,MAX_PLAN}=require("./workflow.cjs");
+const {fileURLToPath}=require("node:url");
+const {planSummary,registerNativePlan,registerIntent,recordNativeChild,runWorkflow,validatePlan,ledgerFile,readLedger,summary,bytesAt,validSession,MAX_PLAN,imagePath}=require("./workflow.cjs");
 
 const normalize = name => {
   const value=fs.realpathSync.native(name);
@@ -36,7 +38,90 @@ function finished(message, agent, messageID) {
   const info=message?.info;
   if(!info||info.role!=="assistant"||info.agent!==agent||!messageID||info.parentID!==messageID)return {state:"unknown"};
   if(info.error || (info.finish==="error" && Number.isFinite(info.time?.completed)))return {state:"failed"};
-  return {state:info.finish==="stop"&&Number.isFinite(info.time?.completed)?"finished":"unknown",route:routeText(info),completedAt:info.time?.completed};
+  return {state:info.finish==="stop"&&Number.isFinite(info.time?.completed)?"finished":"unknown",route:routeText(info),variant:info.variant,
+    text:publicText(message),completedAt:info.time?.completed};
+}
+const publicText=message=>(message?.parts||[]).filter(p=>p.type==="text"&&!p.synthetic&&!p.ignored&&typeof p.text==="string").map(p=>p.text).join("\n");
+const sha=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
+function attachmentRef(part,root){
+  const url=typeof part.url==="string"?part.url:"";
+  const ref={name:path.basename(String(part.filename||"附件")).slice(0,180)};
+  let source=part.source?.path;
+  if(url.startsWith("file:"))try{source=fileURLToPath(url)}catch{}
+  if(typeof source==="string"){
+    const relative=path.relative(root,path.resolve(root,source)).split(path.sep).join("/");
+    try{
+      const bytes=bytesAt(root,relative);
+      ref.path=relative;ref.sha256=sha(bytes);
+    }catch{}
+  }
+  if(url.startsWith("data:")){
+    // The inline attachment owns its identity even if the old project path has since changed.
+    const unknown={name:ref.name}, maxBytes=16*1024*1024;
+    const comma=url.indexOf(",");
+    if(comma<0||comma>512||url.length-comma-1>4*Math.ceil(maxBytes/3)||!/^data:[^,]*;base64$/i.test(url.slice(0,comma)))return unknown;
+    const encoded=url.slice(comma+1);
+    if(!encoded||/[^A-Za-z0-9+/=]/.test(encoded))return unknown;
+    const bytes=Buffer.from(encoded,"base64"), canonical=bytes.toString("base64");
+    if(bytes.length>maxBytes || (encoded!==canonical&&encoded!==canonical.replace(/=+$/,"")))return unknown;
+    const digest=sha(bytes);
+    if(ref.sha256!==digest)delete ref.path;
+    ref.sha256=digest;
+  }
+  return ref;
+}
+function authoredText(message,session,id,root){
+  if(message?.info?.role!=="user"||message.info.id!==id||message.info.sessionID!==session)return null;
+  const parts=(message.parts||[]).filter(p=>p.type==="text"&&!p.synthetic&&!p.ignored&&typeof p.text==="string").map(p=>p.text);
+  const text=parts.join("\n\n");
+  const attachments=(message.parts||[]).filter(p=>p.type==="file"&&!p.ignored&&!p.synthetic).map(p=>attachmentRef(p,root));
+  return {messageID:id,text,bytes:Buffer.byteLength(text),sha256:sha(text),...(attachments.length?{attachments}:{})};
+}
+function taskPrompt(task,ticket){
+  if(!ticket)return task.prompt;
+  const parts=[];
+  if(ticket.context)parts.push("原始用户任务（本会话冻结文本）",ticket.context.text);
+  if(ticket.confirmation)parts.push("本次执行确认与追加要求",ticket.confirmation.text);
+  const attachments=[...(ticket.context?.attachments||[]),...(ticket.confirmation?.attachments||[])];
+  if(attachments.length)parts.push("用户所选附件（原件按本岗分工读取）",JSON.stringify(attachments));
+  if(ticket.shared)parts.push("已冻结的共同约束",ticket.shared);
+  if(ticket.upstream.length){
+    parts.push("前置岗位交付。引用其证据，对判断自行核对。",JSON.stringify(ticket.upstream));
+  }
+  parts.push("本岗工作指令",task.prompt);
+  if(ticket.required.length)parts.push("请用 Kilo read 亲自完整读取以下项目相对路径。长文本可按 offset/limit 分段；视觉输入必须读取原图。",JSON.stringify(ticket.required));
+  if(ticket.review)parts.push("完成核查后，最终公开回答只写一行 TEAMAGENT_AUDIT 加一个 JSON 对象。taskId 必须为 "+JSON.stringify(task.id)+"。证据清单为 "+JSON.stringify([...ticket.required,...task.dependsOn.map(id=>"task:"+id)])+"。decision 为 PASS、REVISE 或 BLOCKED；reason 写判断与理由；evidence 列出亲自读取的证据相对路径。缺证据写 BLOCKED，发现错误写 REVISE。");
+  return parts.join("\n\n");
+}
+function readReceipts(root,names,turn){
+  const successful=turn.flatMap(m=>(m.parts||[]).filter(p=>p.type==="tool"&&p.tool==="read"&&p.state?.status==="completed").map(p=>p.state));
+  return names.map(name=>{
+    let bytes;
+    try{bytes=bytesAt(root,name)}catch{return {path:name,complete:false}}
+    const digest=sha(bytes),normalizePath=s=>process.platform==="win32"?s.toLowerCase():s;
+    const expected=normalizePath(path.resolve(root,name));
+    const reads=successful.filter(r=>typeof r.input?.filePath==="string"&&normalizePath(path.resolve(root,r.input.filePath))===expected);
+    if(imagePath(name)){
+      const complete=reads.some(r=>(r.attachments||[]).some(a=>{
+        const match=typeof a.url==="string"&&/^data:image\/[\w.+-]+;base64,([A-Za-z0-9+/=\r\n]+)$/.exec(a.url);
+        return a.type==="file"&&match&&sha(Buffer.from(match[1],"base64"))===digest;
+      }));
+      return {path:name,sha256:digest,kind:"image",complete};
+    }
+    const text=bytes.toString("utf8");
+    if(!Buffer.from(text,"utf8").equals(bytes))return {path:name,sha256:digest,kind:"binary",complete:false};
+    const lines=text.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n").split("\n");
+    if(lines.at(-1)==="")lines.pop();
+    const seen=new Set();
+    for(const read of reads){
+      if(typeof read.output!=="string")continue;
+      for(const item of read.output.matchAll(/^(\d+): ([^\r\n]*)/gm)){
+        const idx=Number(item[1])-1;
+        if(idx>=0&&idx<lines.length&&item[2]===lines[idx])seen.add(idx);
+      }
+    }
+    return {path:name,sha256:digest,kind:"text",linesRead:seen.size,linesTotal:lines.length,complete:reads.length>0&&seen.size===lines.length};
+  });
 }
 function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
   async function request(api,name,options={}) {
@@ -44,6 +129,15 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
     const reply=await api[name]({...options,query:{directory:root,...options.query}});
     if(reply?.error||reply?.data==null)throw Error("Kilo 工作流请求未获有效回执");
     return reply.data;
+  }
+  async function userContext(session,assistant,recent){
+    const id=assistant?.parentID;
+    if(typeof id!=="string")throw Error("无法绑定原始用户任务，已停止派单");
+    let found=recent.find(m=>m.info?.id===id);
+    if(!found)found=await request(client.session,"message",{path:{id:session,messageID:id}});
+    const context=authoredText(found,session,id,root);
+    if(!context)throw Error("当前任务的用户输入缺少可核对的来源");
+    return context;
   }
   async function primary(ctx) {
     if(!validSession(ctx?.sessionID) || (ctx.agent && ctx.agent!=="teamagent"))throw Error("请从 Teamagent 主会话运行");
@@ -53,7 +147,7 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
     const messages=await request(client.session,"messages",{path:{id:ctx.sessionID},query:{limit:8}});
     const assistant=messages.find(m=>m.info?.id===ctx.messageID&&m.info.role==="assistant")?.info;
     if(assistant?.agent!=="teamagent")throw Error("无法核对本次调用的 Teamagent 主控身份");
-    return {current,assistant};
+    return {current,assistant,taskContext:await userContext(ctx.sessionID,assistant,messages)};
   }
   async function adapterFor(ctx,primaryInfo,plan) {
     for (const name of ["create","prompt","abort","get","messages","children"]) if(typeof client.session?.[name]!=="function")
@@ -105,7 +199,17 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         if(last?.action==="deny" && !matching.some(r=>r.action==="allow"&&r.pattern!=="*"))blocked.push(permission);
       }
       if(!role.permission?.some(r=>r.permission==="todowrite"))blocked.push("todowrite");
-      return [...specific,...inherited,...blocked.map(permission=>({permission,pattern:"*",action:"deny"}))];
+      const ceiling=[...specific,...inherited,...blocked.map(permission=>({permission,pattern:"*",action:"deny"}))];
+      if(role.name!=="teamagent-review")return ceiling;
+      // Formal audit can read local evidence. Preserve each target-specific read policy exactly.
+      const readRules=[];
+      for(const permission of ["read","glob","grep"]){
+        for(const rule of [...(role.permission||[]),...ceiling]){
+          if(matches(rule.permission,permission))readRules.push({...rule,permission});
+        }
+      }
+      return [{permission:"*",pattern:"*",action:"deny"},...readRules];
+
     }
     function select(role){
       let configured;
@@ -120,10 +224,61 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         (routeText(role.model)?role.variant:configured?config.subagent_variant:primaryInfo.assistant.variant);
       return {model,...(typeof variant==="string"&&variant?{variant}:{})};
     }
+    const modelIndex=new Map();
+    async function capability(model){
+      const ref=routeText(model);
+      const cfg=config.provider?.[model.providerID]?.models?.[model.modelID];
+      if(Array.isArray(cfg?.modalities?.input)&&!cfg.modalities.input.includes("image"))return false;
+      if(modelIndex.has(ref))return modelIndex.get(ref);
+      try{
+        const data=await request(client.provider,"list"),entries=data.all||data.providers||[];
+        for(const provider of entries){
+          for(const [id,m] of Object.entries(provider.models||{}))
+            if(typeof m?.capabilities?.input?.image==="boolean")modelIndex.set(provider.id+"/"+id,m.capabilities.input.image);
+        }
+      }catch{}
+      return modelIndex.get(ref)??(Array.isArray(cfg?.modalities?.input)?cfg.modalities.input.includes("image"):null);
+    }
+    async function turnMessages(id,messageID){
+      for(const limit of [16,64,256,1024,4096]){
+        const messages=await request(client.session,"messages",{path:{id},query:{limit}});
+        if(!Array.isArray(messages))throw Error("子会话消息格式不可核对");
+        if(messages.length<limit || messages.some(m=>m.info?.id===messageID&&m.info.role==="user"))
+          return messages;
+      }
+      throw Error("未能完整定位该次派工的消息范围");
+    }
+    async function answer(id,task,messageID,ticket,provided){
+      const messages=await turnMessages(id,messageID);
+      if(!messages.length)return {state:"empty"};
+      const start=messages.findIndex(m=>m.info?.role==="user"&&m.info.id===messageID&&m.info.sessionID===id);
+      if(start<0)return {state:"unknown"};
+      const turn=messages.filter(m=>m.info?.sessionID===id&&m.info.role==="assistant"&&m.info.parentID===messageID&&m.info.agent===task.agent);
+      if(provided?.info?.sessionID===id && provided.info.parentID===messageID && provided.info.agent===task.agent && !turn.some(m=>m.info.id===provided.info.id))turn.push(provided);
+      turn.sort((a,b)=>(a.info.time?.created||0)-(b.info.time?.created||0)||String(a.info.id).localeCompare(String(b.info.id)));
+      const result=finished(turn.at(-1),task.agent,messageID);
+      if(result.state==="finished"){
+        result.finalText=result.text;
+        result.text=turn.map(publicText).filter(Boolean).join("\n\n");
+        const end=messages.findIndex((m,i)=>i>start&&m.info?.role==="user"&&!(m.parts||[]).some(p=>p.type==="compaction"));
+        result.compacted=messages.slice(start,end===-1?undefined:end).some(m=>m.info?.sessionID===id&&(m.info.summary===true||(m.parts||[]).some(p=>p.type==="compaction")));
+        if(ticket?.required?.length)result.inputs=readReceipts(root,ticket.required,turn);
+      }
+      return result;
+    }
     const parent=ctx.sessionID;
     const childTitle=(t,key)=>plan.id+" / "+t.id+" [TA-"+key+"] (@"+t.agent+" subagent)";
     return {
-      leadRoute,enforceReviewDiversity,expectedRoute:task=>routeText(select(roles.get(task.agent)).model),
+      leadRoute,enforceReviewDiversity,taskContext:primaryInfo.taskContext,
+      async preflight(task,ticket){
+        if(task.kind==="vision" || ticket.required.some(imagePath)){
+          const canSee=await capability(select(roles.get(task.agent)).model);
+          if(canSee!==true)return canSee===false?"该视觉岗位的 Kilo 路由标为不接收图像":"该路由尚未声明图像输入，请先在 Kilo 核对";
+        }
+        return "";
+      },
+      expectedRoute:task=>routeText(select(roles.get(task.agent)).model),
+      expectedVariant:task=>select(roles.get(task.agent)).variant,
       async create(task,key){
         await sandboxIsOff();
         const child=await request(client.session,"create",{body:{parentID:parent,agent:task.agent,title:childTitle(task,key),
@@ -137,25 +292,16 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         const matches=Array.isArray(list)?list.filter(c=>c.title===childTitle(task,key)&&c.parentID===parent&&c.directory&&normalize(c.directory)===normalize(root)):[];
         return matches.length===1?matches[0].id:null;
       },
-      async prompt(id,task,messageID){
+      async prompt(id,task,messageID,ticket){
         await sandboxIsOff();
         const role=roles.get(task.agent);
-        const body={messageID,agent:task.agent,...select(role),parts:[{type:"text",text:task.prompt}]};
-        return finished(await request(client.session,"prompt",{path:{id},body}),task.agent,messageID);
+        const body={messageID,agent:task.agent,...select(role),parts:[{type:"text",text:taskPrompt(task,ticket)}]};
+        return answer(id,task,messageID,ticket,await request(client.session,"prompt",{path:{id},body}));
       },
-      async lookup(id,task,messageID){
+      async lookup(id,task,messageID,ticket){
         const child=await request(client.session,"get",{path:{id}});
         if(child.id!==id||child.parentID!==parent||!child.directory||normalize(child.directory)!==normalize(root))return {state:"unknown"};
-        for(const limit of [16,64,256,1024]){
-          const messages=await request(client.session,"messages",{path:{id},query:{limit}});
-          if(!Array.isArray(messages))return {state:"unknown"};
-          if(!messages.length)return {state:"empty"};
-          const last=messages.filter(m=>m.info?.role==="assistant"&&m.info.parentID===messageID)
-            .sort((a,b)=>(b.info.time?.created||0)-(a.info.time?.created||0))[0];
-          if(last)return finished(last,task.agent,messageID);
-          if(messages.length<limit)break;
-        }
-        return {state:"unknown"};
+        return answer(id,task,messageID,ticket);
       },
       abort:id=>request(client.session,"abort",{path:{id}})
     };
@@ -168,6 +314,12 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
     const last=messages.filter(m=>m.info?.role==="assistant").sort((a,b)=>(b.info.time?.created||0)-(a.info.time?.created||0))[0];
     if(last?.info?.agent!=="teamagent")return;
     const role=output?.args?.subagent_type;
+    if(typeof output?.args?.prompt==="string"){
+      const latest=await userContext(input.sessionID,last.info,messages);
+      const context=readLedger(ledgerFile(root,input.sessionID)+".plan")?.context||latest;
+      const confirmation=context.messageID!==latest.messageID?latest:null;
+      output.args.prompt=taskPrompt({prompt:output.args.prompt},{context,confirmation,shared:"",upstream:[],required:[],review:false});
+    }
     if(role==="teamagent-review"){
       const mainRoute=routeText(last.info);
       const roles=await request(client.app,"agents");
@@ -193,18 +345,18 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
     teamagent_plan:{
       description:"在原生派单之前登记本会话的计划，适用于人工复核或定性工作。计划文件取自 teamagent_status。",args:{},
       async execute(_,ctx){
-        await primary(ctx);
+        const scope=await primary(ctx);
         const raw=JSON.parse(bytesAt(root,planPath(ctx.sessionID),MAX_PLAN).toString("utf8").replace(/^\uFEFF/,""));
-        return JSON.stringify(await registerNativePlan(ledgerFile(root,ctx.sessionID),raw));
+        return JSON.stringify(await registerNativePlan(ledgerFile(root,ctx.sessionID),raw,scope.taskContext,root));
       }
     },
     teamagent_status:{
       description:"查看本次受控工作流和专属计划路径。先调用本工具，再写入计划，最后调用 teamagent_run。",args:{},
       async execute(_,ctx){
-        await primary(ctx);
+        const scope=await primary(ctx);
         const status=statusOf(root,ctx.sessionID);
-        return JSON.stringify({planPath:planPath(ctx.sessionID),workflow:status,plan:planSummary(ledgerFile(root,ctx.sessionID)),
-          instructions:"每项任务必须有 id、agent、prompt、dependsOn 和 checks。可用 JSON Pointer 精确比值（equals 或 equalsFrom）、文件 sha256、可选 fresh。已有冻结计划直接调用 teamagent_run 可核对原子会话。"});
+        return JSON.stringify({attachments:scope.taskContext.attachments||[],planPath:planPath(ctx.sessionID),workflow:status,plan:planSummary(ledgerFile(root,ctx.sessionID)),
+          instructions:"主控按独立交付尽量并行。任务填写 id、kind 或 agent、prompt、dependsOn；inputs 是需亲自完整读取的相对路径。kind 可为 planning、vision、implementation、frontend、review。vision 需要原图 inputs。用户附件要用原始文件作 inputs，内嵌附件按 SHA 匹配；只有聊天附件时请用户将原件放入项目。实现岗位填写 checks。原始派工文本和上游公开成果自动随任务转交，sharedContext 可写前序已确认的完整约束。正式复核须经证据核对及结构化 PASS。现有流程用原会话恢复。"});
       }
     },
     teamagent_run:{
@@ -213,6 +365,7 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         const scope=await primary(ctx);
         const file=ledgerFile(root,ctx.sessionID);
         const existing=readLedger(file);
+        if(existing && existing.protocol!==2)return JSON.stringify(summary(existing));
         let raw;
         try { raw=JSON.parse(bytesAt(root,planPath(ctx.sessionID),MAX_PLAN).toString("utf8").replace(/^\uFEFF/,"")); }
         catch(e) {

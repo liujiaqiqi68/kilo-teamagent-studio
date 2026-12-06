@@ -1,0 +1,10 @@
+{
+  "root": "D:\\TeamAgent-TestLab",
+  "startMiB": {
+    "light": 1024,
+    "large": 8192
+  },
+  "stopMiB": 512,
+  "maxDiagnosticRecords": 32,
+  "maxDiagnosticBytes": 1024
+}

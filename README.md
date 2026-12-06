@@ -2,7 +2,7 @@
 
 在 Windows 的 VS Code 里，让 Kilo 按依赖并行派出子代理，用源数据核验交付，并在协作舱看到谁动手、谁复核、哪一步被拦下。
 
-**[下载 1.5.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/TeamAgent-Studio-1.5.0.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/TeamAgent-Studio-1.5.0-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/SHA256SUMS.txt) · [English](README.en.md)
+**[下载 1.7.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/SHA256SUMS.txt) · [English](README.en.md)
 
 ![协作舱显示一个固定会话、另一项任务的待处理提示和队员进度](assets/crew.png)
 
@@ -14,7 +14,15 @@
 2. 等手头任务结束，重载窗口并打开项目文件夹。点左下角 **协作舱**。新项目点 **配置团队**，从自己的 Kilo 配置中选择主控、看图和复核三组模型及各组思考档位。
 3. 在新的 Kilo 会话选择 **Teamagent** 并发任务。多项工作并行时，在 **查看会话** 选定一项；选回 **自动跟随活跃任务** 即可恢复自动切换。
 
-1.3.1、1.4.1 和 1.4.2 用户可直接安装 1.5.0。重载后，编辑器标签显示 **协作舱 · v1.5.0 · 项目名**。已知旧版岗位自动迁移。手改的文件保留并生成对照稿。[详细使用说明](docs/quickstart.md)
+已有协作舱的项目可安装新版并重载。编辑器标签会显示 **协作舱 · v1.7.0 · 项目名**。已知原版岗位模板自动迁移，手改模板保留并生成对照稿。[详细使用说明](docs/quickstart.md)
+
+## 屏幕右下角的主代理
+
+在协作舱点 **显示桌宠**。鼠标移到角色上可看当前进度，轻点打招呼，点气泡回到对应记录。右键可以跳一下、切成安静模式或收起。关闭协作舱时桌宠一起退出。
+
+- **跟哪个会话**　同一项目使用「自动跟随活跃任务」时，优先执行中或重试的 Teamagent 根会话，在同一 Kilo 实例内，同级取最近更新的一条。发现窗口为最近 60 条根会话，另会查找已固定的旧会话。来自多个活跃 Kilo 实例时，会优先使用本窗口所属的实例。在「查看会话」里选标题就能固定。两个独立的 VS Code 窗口先后启动时，同一 Windows 登录会话只显示先成功启动的那只。要移交，先收起，再到另一窗口点「显示桌宠」。
+- **显示谁**　根据主模型实际回执匹配 20 个模型家族。遇到自拟路由或想换装时，在面板点「选择角色」，本机记住选择。公开版使用项目自带的 MIT 像素角色。维护者可将有权使用的 PNG 制成自己的外观。[制作外观](docs/portraits.md)
+- **先试再装**　打开离线 ZIP 中的 `TeamAgent-Companion.html`，可用合成台账体验换装、查看进度和生成周报。
 
 ## 委派与验收
 
@@ -32,4 +40,4 @@
 
 协作舱在个人 Kilo 配置目录登记受管插件，由已启用的项目通过本机回环连接读取会话。模型请求和 API 凭据由 Kilo 管理。已登记文件在本机计算摘要。安装可离线完成，执行模型任务仍需能够访问所选模型服务。
 
-用 Python 3.11 或更新版本在仓库根目录运行 `python src/build.py`，即可在 `dist/` 得到 VSIX、离线 ZIP 和校验清单。Windows 上已验证 Kilo 7.8.25 和 7.8.32。[构建与测试](docs/testing.md) · [MIT 许可证](LICENSE)
+用 Python 3.11 或更新版本在仓库根目录运行 `python src/build.py`，即可在 `dist/` 得到 VSIX、离线 ZIP 和校验清单。1.7.0 的 Windows 运行时在 VS Code 1.132.0、Kilo 7.8.32 和本机模拟模型上经过验证。[构建与测试](docs/testing.md) · [MIT 许可证](LICENSE)

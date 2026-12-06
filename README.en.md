@@ -2,7 +2,7 @@
 
 A Windows VS Code extension for following Kilo's multi-agent work. Pin a team session, find the teammate waiting for input, and generate an editable handoff with task status and local file checksums.
 
-**[Download the 1.5.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/TeamAgent-Studio-1.5.0.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/TeamAgent-Studio-1.5.0-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.5.0/SHA256SUMS.txt) · [中文说明](README.md)
+**[Download the 1.7.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/SHA256SUMS.txt) · [中文说明](README.md)
 
 ![A pinned team session, a pending request in another session, and a roster of subagents](assets/crew.png)
 
@@ -14,7 +14,16 @@ A Windows VS Code extension for following Kilo's multi-agent work. Pin a team se
 2. When current jobs finish, reload the window and open your project folder. Select **协作舱** in the status bar. For a new project, select **配置团队** to choose lead, visual and reviewer routes and their reasoning settings.
 3. Select **Teamagent** in a new Kilo session and describe your task. Use **查看会话** to pin a particular task or return to automatic following.
 
-Upgrade directly from 1.3.1, 1.4.1 or 1.4.2. After reloading, the editor tab shows **协作舱 · v1.5.0 · project name**. Known stock templates migrate automatically. Modified files receive a separate comparison copy.
+After reloading, the editor tab shows **协作舱 · v1.7.0 · project name**. Stock templates migrate automatically; customized files get a comparison copy. [Quick start](docs/quickstart.md)
+
+## Desktop companion
+
+Open the board and select **显示桌宠** to show one always-on-top lead companion on Windows. Hover for the current status, click the bubble to return to its record, or right-click for quiet mode, a short gesture, and hide.
+
+Auto-follow selects a running or retrying Teamagent root session first, then the most recently updated root within the same Kilo instance and project. Discovery reads up to 60 recent roots and separately resolves an older pinned session. If multiple Kilo instances are equally active, the board prefers its own instance. Pin a session in **查看会话** to keep following it. Within a Windows login session, the first VS Code window to acquire the companion keeps it. Hide it there before showing it in a different window.
+
+The public edition provides MIT-licensed pixel crew portraits for 20 model families. Choose a portrait once for an unrecognized model alias. You can also build a skin from PNGs you have permission to use. The offline ZIP includes a self-contained browser demo using fictional data. [Portrait guide](docs/portraits.md)
+
 
 ## Managed execution
 
@@ -28,4 +37,4 @@ Open the relevant session when a teammate needs approval or an answer. Select **
 
 The extension registers a verified per-user Kilo plugin for explicitly enrolled local workspaces and reads session status over loopback. Kilo manages credentials and model requests. File hashing runs locally. The VSIX installs offline, while running model-backed tasks requires access to your configured provider.
 
-Run `python src/build.py` with Python 3.11 or later to produce the VSIX, offline ZIP and checksums in `dist/`. Compatibility has been exercised on Windows with Kilo 7.8.25 and 7.8.32. [Test instructions](docs/testing.md) · [MIT license](LICENSE)
+Run `python src/build.py` with Python 3.11 or later to produce the VSIX, offline ZIP and checksums in `dist/`. The 1.7.0 Windows runtime was exercised with VS Code 1.132.0, Kilo 7.8.32 and synthetic local model endpoints. [Test instructions](docs/testing.md) · [MIT license](LICENSE)

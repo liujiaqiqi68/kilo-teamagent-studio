@@ -1,4 +1,6 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const {combine}=require("../extension/panel-state.cjs");
@@ -19,4 +21,4 @@ assert.equal(combine([p,resolved],1).root.state,"finished");
 assert.equal(combine([q,resolved],1).children.find(r=>r.id==="b1").state,"finished");
 assert.deepEqual(combine([],1),null);
 const result={status:"PASS",pending_identity_dedup:true,active_owner_over_passive:true,no_foreign_children:true,terminal_after_observed_work:true,root_tree_depth:2};
-fs.writeFileSync(path.resolve(__dirname,"../evidence/panel-state.json"),JSON.stringify(result,null,2));console.log("Panel state aggregation PASS");
+fs.writeFileSync(path.join(lab.evidence(),"panel-state.json"),JSON.stringify(result,null,2));console.log("Panel state aggregation PASS");

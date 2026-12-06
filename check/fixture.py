@@ -14,7 +14,6 @@ import secrets
 import socket
 import struct
 import subprocess
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

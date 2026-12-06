@@ -3,7 +3,10 @@ from hashlib import sha256
 from pathlib import Path
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+import argparse
 import json
+import struct
+import base64
 
 ROOT = Path(__file__).resolve().parents[1]
 EXT = ROOT / "extension"
@@ -21,13 +24,38 @@ def archive(path, contents):
         assert all(packed.read(name) == data for name, data in contents.items())
 
 def main():
-    DIST.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--custom-portraits", action="store_true", help="Use dist/custom-portraits.png and write only into dist/personal")
+    args = parser.parse_args()
+    dest = DIST/"personal" if args.custom_portraits else DIST
+    dest.mkdir(parents=True, exist_ok=True)
+    portrait_file = DIST/"custom-portraits.png" if args.custom_portraits else EXT/"desktop/portraits.png"
+    with portrait_file.open("rb") as stream:
+        portraits = stream.read(32 * 1024 * 1024 + 1)
+    if len(portraits) > 32 * 1024 * 1024 or portraits[:8] != bytes.fromhex("89504e470d0a1a0a") or len(portraits) < 24 or portraits[12:16] != b"IHDR" or struct.unpack(">II",portraits[16:24]) != (4704,256):
+        raise ValueError("Expected a 4704 by 256 PNG atlas under 32 MiB")
+    encoded_atlas = base64.b64encode(portraits).decode("ascii")
     src = ROOT / "src" / "ui"
     html = (src / "layout.html").read_text(encoding="utf-8")
+    for marker, name in (("FISH_MARKUP", "fish.html"), ("FISH_STYLE", "fish.css"), ("FISH_SCRIPT", "fish.js")):
+        token = "/*__" + marker + "__*/"
+        assert html.count(token) == 1
+        html = html.replace(token, (src / name).read_text(encoding="utf-8"))
+    assert html.count("/*__PET_ATLAS__*/")==1 and html.count("/*__PET_STATE__*/")==1
+    html=html.replace("/*__PET_ATLAS__*/",encoded_atlas)
+    html=html.replace("/*__PET_STATE__*/",(EXT/"fish-state.cjs").read_text(encoding="utf-8"))
     for marker, name in (("STYLE","style.css"), ("ART","art.js"), ("FLEET","fleet.js"), ("APP","room.js")):
         html = html.replace("/*__" + marker + "__*/", (src / name).read_text(encoding="utf-8"))
     assert "acquireVsCodeApi()" in html and "fetch(" not in html
-    (EXT / "board.html").write_bytes(html.encode("utf-8"))
+    board = html.encode("utf-8")
+    if not args.custom_portraits:
+        (EXT / "board.html").write_bytes(board)
+    demo = (src/"companion-demo.html").read_text(encoding="utf-8")
+    for token, value in (("/*__PET_ATLAS__*/", encoded_atlas), ("/*__PET_STATE__*/", (EXT/"fish-state.cjs").read_text(encoding="utf-8"))):
+        if demo.count(token) != 1:
+            raise ValueError(f"Missing or duplicate demo placeholder: {token}")
+        demo = demo.replace(token, value)
+    (dest/"TeamAgent-Companion.html").write_bytes(demo.encode("utf-8"))
     pkg = json.loads((EXT / "package.json").read_bytes())
     version = pkg["version"]
     manifest = f'''<?xml version="1.0" encoding="utf-8"?>
@@ -48,6 +76,7 @@ def main():
 <Default Extension="json" ContentType="application/json"/><Default Extension="vsixmanifest" ContentType="text/xml"/>
 <Default Extension="js" ContentType="application/javascript"/><Default Extension="cjs" ContentType="application/javascript"/>
 <Default Extension="mjs" ContentType="application/javascript"/><Default Extension="html" ContentType="text/html"/><Default Extension="md" ContentType="text/markdown"/>
+<Default Extension="png" ContentType="image/png"/><Default Extension="exe" ContentType="application/octet-stream"/>
 <Default Extension="txt" ContentType="text/plain"/></Types>'''
     license_bytes = (ROOT / "LICENSE").read_bytes()
     guide = QUICKSTART.read_bytes()
@@ -57,20 +86,22 @@ def main():
                  "personal.cjs", "effort.cjs", "kilo-catalog.cjs", "effort-picker.cjs", "session-desk.cjs", "handoff.cjs", "panel-state.cjs", "profile-encoding.cjs",
                  "workflow.cjs", "workflow-tools.cjs", "template-upgrade.cjs", "legacy-registration.cjs",
                  "trusted-runtime.cjs", "trusted-loader.mjs", "sdk-compat.cjs"):
-        files["extension/" + name] = (EXT / name).read_bytes()
+        files["extension/" + name] = board if name == "board.html" else (EXT / name).read_bytes()
     for f in sorted((EXT/"starter").glob("*.md")):
         files["extension/starter/" + f.name] = f.read_bytes()
-    vsix = DIST / f"TeamAgent-Studio-{version}.vsix"
+    for extra in ("desktop-pet.cjs","fish-state.cjs","desktop/TeamAgent-Pet.exe","desktop/portraits.png"):
+        files["extension/"+extra]=portraits if extra=="desktop/portraits.png" else (EXT/extra).read_bytes()
+    vsix = dest / f"TeamAgent-Studio-{version}.vsix"
     archive(vsix, files)
     vsix_bytes = vsix.read_bytes()
-    kit = DIST / f"TeamAgent-Studio-{version}-offline.zip"
+    kit = dest / f"TeamAgent-Studio-{version}-offline.zip"
     entries = {vsix.name:vsix_bytes, "QUICKSTART.md":guide, "LICENSE.txt":license_bytes,
-               "visual-check.png":(ROOT/"assets/visual-check.png").read_bytes()}
+               "visual-check.png":(ROOT/"assets/visual-check.png").read_bytes(), "TeamAgent-Companion.html":demo.encode("utf-8")}
     checks = lambda items: "".join(f"{sha256(data).hexdigest()}  {name}\n" for name,data in sorted(items.items())).encode("utf-8")
     entries["SHA256SUMS.txt"] = checks(entries)
     archive(kit, entries)
-    (DIST / "SHA256SUMS.txt").write_bytes(checks({vsix.name:vsix_bytes,kit.name:kit.read_bytes()}))
-    print((DIST / "SHA256SUMS.txt").read_text(encoding="utf-8"), end="")
+    (dest / "SHA256SUMS.txt").write_bytes(checks({vsix.name:vsix_bytes,kit.name:kit.read_bytes()}))
+    print((dest / "SHA256SUMS.txt").read_text(encoding="utf-8"), end="")
 
 if __name__ == "__main__":
     main()

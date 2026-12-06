@@ -3,4 +3,4 @@
 /extension/board.html
 __pycache__/
 *.py[cod]
-
+*.local.json

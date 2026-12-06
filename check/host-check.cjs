@@ -1,8 +1,10 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const {strict:assert}=require("node:assert"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),http=require("node:http");
 const host=require("../extension/host.cjs"),team=require("../extension/team.cjs");
 (async()=>{
- const dir=await fs.mkdtemp(path.join(os.tmpdir(),"studio-host-regression-")),root=path.join(dir,"有空格 的项目");
+ const dir=lab.scratch("studio-host-regression-"),root=path.join(dir,"有空格 的项目");
  const ext=path.resolve(__dirname,"../extension"),bridge=path.join(ext,"bridge.js");await fs.mkdir(root);
  process.env.XDG_CONFIG_HOME=path.join(dir,"isolated-config");process.env.LOCALAPPDATA=path.join(dir,"appdata");
  const schema="https://app.kilo.ai/config.json",spec="./.kilo/teamagent-studio/view-v3.js";
@@ -27,7 +29,7 @@ const host=require("../extension/host.cjs"),team=require("../extension/team.cjs"
  const status=await new Promise((r,j)=>{const q=http.request({hostname:"127.0.0.1",port:lease.port,path:"/teamagent/status",method:"POST"},s=>{s.resume();r(s.statusCode)});q.on("error",j);q.end("{}")});
  assert.equal(status,404);await feed.close();assert.deepEqual(await fs.readdir(path.join(panels,d)),[]);
  const result={status:"PASS",custom_model_names:true,existing_routes_preserved:true,duplicate_registration_prevented:true,comments_trailing_commas_supported:true,fresh_project_has_no_executable_registration:true,anonymous_local_panel_post:404,close_cleans_lease:true};
- await fs.mkdir(path.join(__dirname,"../evidence"),{recursive:true});
- await fs.writeFile(path.join(__dirname,"../evidence/host-regression.json"),JSON.stringify(result,null,2));console.log("Host regression PASS");
+ await fs.mkdir(lab.evidence(),{recursive:true});
+ await fs.writeFile(path.join(lab.evidence(),"host-regression.json"),JSON.stringify(result,null,2));console.log("Host regression PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
 

@@ -10,12 +10,12 @@ function routeOK(s){
   return /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*$/u.test(p)&&m===m.trim()&&/^[\p{L}\p{N}_@][\p{L}\p{M}\p{N} _./:@+\-[\]()]*$/u.test(m)&&!m.endsWith("/")&&!m.includes("//");
 }
 const validRoute=v=>routeOK(v)&&!Object.values(SLOTS).includes(v);
-const validPair=p=>p?.version===1&&validRoute(p.lead)&&validRoute(p.vision)&&(p.review===undefined||validRoute(p.review));
+const validPair=p=>p?.version===1&&validRoute(p.lead)&&validRoute(p.vision)&&(p.review===undefined||validRoute(p.review))&&(p.planning===undefined||validRoute(p.planning));
 const filePath=()=>path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),".local","share"),"TeamAgentStudio","personal-models-v1.json");
 async function readPair(){
   try{
     const raw=await fs.readFile(filePath(),"utf8");if(raw.length>8192)return null;
-    const p=JSON.parse(raw.replace(/^\uFEFF/,""));return validPair(p)?{version:1,lead:p.lead,vision:p.vision,...(p.review?{review:p.review}:{}),...(p.reviewSameAsLead===true?{reviewSameAsLead:true}:{})}:null;
+    const p=JSON.parse(raw.replace(/^\uFEFF/,""));return validPair(p)?{version:1,lead:p.lead,vision:p.vision,...(p.planning?{planning:p.planning}:{}),...(p.review?{review:p.review}:{}),...(p.reviewSameAsLead===true?{reviewSameAsLead:true}:{})}:null;
   }catch(err){if(err.code==="ENOENT"||err instanceof SyntaxError)return null;throw err}
 }
 async function savePair(lead,vision,review){
@@ -30,15 +30,23 @@ function reviewRoute(pair,projectReview,projectLead,projectVision){
   const vision=pair?.vision||projectVision;
   return validRoute(vision)&&vision!==lead?vision:null;
 }
-function effortFor(group,profile,route){
+function planningRoute(pair,projectModel,projectLead){
+  return pair?.planning||(validRoute(projectModel)&&projectModel!==projectLead?projectModel:pair?.lead||projectLead);
+}
+function effortFor(group,profile,route,projectVariant,projectLeadVariant){
   const prefs=profile?.effort;if(!prefs)return undefined;
   if(Object.hasOwn(prefs,group))return prefs[group];
+  if(group==="planning"){
+    if(typeof projectVariant==="string" && projectVariant && projectVariant!==projectLeadVariant)return undefined;
+    return route===profile.lead?prefs.lead:undefined;
+  }
   if(group!=="review")return undefined;
   if(route===profile.vision&&route!==profile.lead)return prefs.vision;
   if(route===profile.lead)return prefs.lead;
   return undefined;
 }
 function groupOf(name,model,baseMain,baseVision){
+  if(name==="teamagent-plan")return "planning";
   if(Object.hasOwn(GROUPS,name))return GROUPS[name];
   if(!name.startsWith("teamagent-")||!model)return null;
   if(model===SLOTS.lead)return "lead";
@@ -56,7 +64,9 @@ function applyPair(cfg,pair){
     if(!agent||typeof agent!=="object")continue;
     const group=groupOf(name,agent.model,baseMain,baseVision);
     if(group==="review"&&!review){agents[name]={...agent,disable:true};continue}
-    const model=group==="review"?review:selected?.[group];
+    const model=group==="review"?review:group==="planning"
+      ?planningRoute(selected,agent.model,baseMain)
+      :selected?.[group];
     if(model&&model!==agent.model)agents[name]={...agent,model};
   }
   const lead=agents.teamagent;
@@ -66,5 +76,5 @@ async function server(){
   return {config:async cfg=>applyPair(cfg,await readPair())};
 }
 // Both Kilo's project plugin loader and the VS Code host use this same implementation.
-module.exports={id:"teamagent-personal-models",server,SLOTS,GROUPS,groupOf,routeOK,reviewRoute,effortFor,readPair,savePair,applyPair};
+module.exports={id:"teamagent-personal-models",server,SLOTS,GROUPS,groupOf,routeOK,reviewRoute,planningRoute,effortFor,readPair,savePair,applyPair};
 

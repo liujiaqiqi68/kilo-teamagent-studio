@@ -1,16 +1,21 @@
 """Dual real Kilo runtimes and two real v1.4 host feeds in one temporary profile/project."""
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import testlab
+testlab.current()
 import json, os, signal, socket, subprocess, sys, time, concurrent.futures
 from urllib.error import HTTPError
 base_dir, src, exe = map(Path,sys.argv[1:4])
-sys.path.insert(0,str(src/"check"))
+testlab.inside_run(base_dir)
+testlab.on_d(src)
+testlab.on_d(exe)
 import fixture
 from lab import make_env, configure
 proj = base_dir/"project"; proj.mkdir()
 f=fixture.Fixture(proj,2); f.start()
 env=make_env(base_dir)
 env["PYTHONDONTWRITEBYTECODE"]="1"
-for k in ("TEMP", "TMP"): env[k]=str(base_dir)
 a_dir=base_dir/"A"; b_dir=base_dir/"B"; a_dir.mkdir();b_dir.mkdir()
 pool=concurrent.futures.ThreadPoolExecutor(2)
 processes=[]; answers={}; job=None

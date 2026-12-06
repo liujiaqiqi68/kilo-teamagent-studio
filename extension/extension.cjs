@@ -3,11 +3,13 @@ const {version: studioVersion}=require("./package.json");
 const vscode=require("vscode"),path=require("node:path"),fs=require("node:fs/promises"),crypto=require("node:crypto");
 const {hasTeam,prepareBridge,openFeed}=require("./host.cjs");
 const {catalogFor,createTeam}=require("./team.cjs");
-const {routeOK,groupOf,SLOTS,reviewRoute,effortFor}=require("./personal.cjs");
+const {routeOK,groupOf,SLOTS,reviewRoute,planningRoute,effortFor}=require("./personal.cjs");
 const {saveProfile}=require("./effort.cjs");
 const {prepareUserProfile,readUserProfile}=require("./profile-encoding.cjs");
-const {chooseEffort,describe}=require("./effort-picker.cjs");
+const {chooseEffort,describe,highest}=require("./effort-picker.cjs");
 const {sessionDesk}=require("./session-desk.cjs");
+const {desktopPet}=require("./desktop-pet.cjs");
+const {identity:petIdentity,familyNames}=require("./fish-state.cjs");
 const {upgradeTeamTemplates,readTeamModels}=require("./template-upgrade.cjs");
 const {unregisterProject}=require("./trusted-runtime.cjs");
 const disabledKey=root=>"teamagent.disabled."+crypto.createHash("sha256").update(path.resolve(root).toLowerCase()).digest("hex");
@@ -64,7 +66,7 @@ async function chooseRoute(options,title,group,prior,showAll=false,lead=null){
   const configured=sorted.filter(m=>m.source!=="Kilo 可用模型"||m.route===prior);
   const more=!showAll&&configured.length>0&&configured.length<sorted.length;
   const picks=(more?configured:sorted).map(m=>({label:m.name,description:m.provider+" · "+m.route,
-    detail:m.source+(group==="vision"?(m.image===true?" · 配置已标注图像输入":" · 图像能力请以实测为准"):"")+(m.route===prior?" · 当前选择":""),route:m.route}));
+    detail:m.source+(group==="vision"?(m.image===true?" · 配置已标注图像输入":" · 图像能力请以实测为准"):"")+(m.context?" · 上下文 "+m.context:"")+(m.output?" · 输出上限 "+m.output:"")+(m.route===prior?" · 当前选择":""),route:m.route}));
   const showRest={label:"查看 Kilo 列出的其他可用模型"};
   const manual={label:"手动填写已有的模型标识",description:"提供商ID/模型ID"};
   const same=group==="vision"&&lead?{label:"和主控用同一个模型",description:lead,route:lead}:null;
@@ -83,7 +85,7 @@ async function choosePair(root,old,available){
   }
   const lead=await chooseRoute(models,"1/3  我的主控和后端模型","lead",old?.lead);if(!lead)return;
   const vision=await chooseRoute(models,"2/3  我的前端和看图模型","vision",old?.vision,false,lead);if(!vision)return;
-  const pair={version:1,lead,vision},choices=[];
+  const pair={version:1,lead,vision,...(old?.planning?{planning:old.planning}:{})},choices=[];
   if(old?.review&&old.review!==lead)choices.push({label:"保留当前复核模型",description:old.review,route:old.review});
   choices.push({label:vision===lead?"仅使用项目已有的独立复核模型":"自动选择独立复核模型",description:vision===lead?"项目也没有独立路由时停用复核，可在下一项选择其他模型":"优先项目独立复核路由，否则使用看图模型 "+vision,automatic:true},
     {label:"为复核另选模型",description:"从本机 Kilo 选择第三个提供商或模型",pick:true},
@@ -108,8 +110,8 @@ function displayRoutes(snapshot,pair){
   const agent={lead:"teamagent",api:"teamagent-api",review:"teamagent-review",web:"teamagent-web",vision:"teamagent-vision"};
   for(const [k,r] of Object.entries(original)){
     const group=groupOf(agent[k]||k.replace(/^role:/,""),r.model,original.lead?.model,original.vision?.model);
-    const model=group==="review"?reviewRoute(pair,r.model,original.lead?.model,original.vision?.model):pair[group];
-    const effort=effortFor(group,pair,model);
+    const model=group==="review"?reviewRoute(pair,r.model,original.lead?.model,original.vision?.model):group==="planning"?planningRoute(pair,r.model,original.lead?.model):pair[group];
+    const effort=effortFor(group,pair,model,r.variant,original.lead?.variant);
     routes[k]=group?{...r,personal:model,personalEffort:effort===undefined?undefined:describe(effort),...(group==="review"?{reviewSameModel:model===pair.lead,reviewDisabled:!model}:{})}:r;
   }
   return {...snapshot,routes};
@@ -127,24 +129,107 @@ async function openPanel(context,choose=""){
   const entry={panel,feed:null,closed:false,last:null,pair:null,settingUp:false};panels.set(root,entry);
   const allowed=()=>vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32";
   const desk=sessionDesk(root,context.workspaceState,entry,allowed);
+  const fishKey=disabledKey(root)+".deskPet";
+  let fishEnabled=false,fishStarting=false,fishQuiet=context.workspaceState.get(fishKey+".quiet",false)===true,restorePet=true;
+  function fishNotice(){if(!entry.closed)void panel.webview.postMessage({type:"fish-desktop",enabled:fishEnabled,busy:fishStarting,allowed:allowed(),quiet:fishQuiet});}
+  function savePet(k,v){void Promise.resolve(context.workspaceState.update(k,v)).catch(()=>{});}
+  function applyQuiet(v){fishQuiet=v===true;pet.setQuiet(fishQuiet);savePet(fishKey+".quiet",fishQuiet);fishNotice();}
+  const pet=desktopPet(context.extensionPath,{
+    state(enabled,starting){fishEnabled=enabled;fishStarting=starting;fishNotice();if(enabled)savePet(fishKey,true);},
+    command(verb,navigation){if(entry.closed||!allowed())return;
+      if(verb==="hide"){savePet(fishKey,false);pet.close();return;}
+      if(verb==="quiet"||verb==="normal"){applyQuiet(verb==="quiet");return;}
+      if(verb==="open"||verb==="show"){panel.reveal(undefined,false);if(navigation)void panel.webview.postMessage({type:"fish-show-record",navigation});}
+    },
+    failure(reason){savePet(fishKey,false);if(entry.closed||reason==="closed")return;
+      void vscode.window.showInformationMessage(reason==="busy"?"另一窗口的主代理桌宠已在桌面。先在那一只的右键菜单收起，再从这里显示。":"桌宠启动未完成。你可以继续在协作舱查看主代理；内网电脑可请 IT 核对本地程序运行策略。");}
+  });
+  entry.pet=pet;pet.setQuiet(fishQuiet);
   const sendPrefs=()=>{
     const pair=entry.pair,routes=entry.last?.snapshot?.routes;
     const model=pair&&reviewRoute(pair,routes?.review?.model,routes?.lead?.model,routes?.vision?.model);
-    if(!entry.closed)void panel.webview.postMessage({type:"profile",available:allowed(),pair:pair?{...pair,reviewEffective:model,reviewSameRoute:model===pair.lead,reviewEffortEffective:effortFor("review",pair,model)}:null});
+    const planner=pair&&planningRoute(pair,routes?.["role:teamagent-plan"]?.model,routes?.lead?.model);
+    const preference=pair&&effortFor("planning",pair,planner,routes?.["role:teamagent-plan"]?.variant,routes?.lead?.variant);
+    const planEffort=preference===undefined?routes?.["role:teamagent-plan"]?.variant||undefined:preference;
+    if(!entry.closed){
+      if(entry.last?.type==="status"){
+        entry.last={...entry.last,snapshot:displayRoutes(entry.last.snapshot,pair)};
+        void panel.webview.postMessage(entry.last);
+      }
+      void panel.webview.postMessage({type:"profile",available:allowed(),pair:pair?{...pair,planningEffective:planner,planningEffortEffective:planEffort,reviewEffective:model,reviewSameRoute:model===pair.lead,reviewEffortEffective:effortFor("review",pair,model)}:null});
+    }
   };
   entry.editSettings=kind=>changeSettings(kind);
-  function deliver(msg){if(entry.closed)return;entry.last=msg;void panel.webview.postMessage(msg)}
+  let lastPetReceipt=0,pickingCharacter=false,pinTurn=0;
+  function portraitKey(route){return crypto.createHash("sha256").update(route).digest("hex");}
+  function selectedModel(snapshot){
+    const selection=desk.selection(),root=snapshot?.root,route=root?.model;
+    if(snapshot?.mode!=="live"||snapshot.connection!=="ready"||snapshot.watch!==selection||
+       !root?.id||(selection&&root.id!==selection)||!petIdentity(route).canBind)return null;
+    const token=portraitKey(route);
+    return {root:root.id,route,token,key:"teamagent.portrait.v1."+token};
+  }
+  function deliver(msg){
+    if(entry.closed)return;
+    if(msg.type==="status"){
+      const owner=selectedModel(msg.snapshot);
+      msg={...msg,snapshot:{...msg.snapshot,petOwner:owner?.token,petCharacter:owner?context.globalState.get(owner.key):undefined}};
+    }
+    lastPetReceipt=Date.now();entry.last=msg;pet.accept(msg,desk.selection());void panel.webview.postMessage(msg);
+  }
+  async function chooseCharacter(request){
+    const owner=selectedModel(entry.last?.snapshot);
+    if(!allowed()||pickingCharacter||!owner||Date.now()-lastPetReceipt>=18000||request.root!==owner.root||request.owner!==owner.token)return;
+    pickingCharacter=true;
+    try{
+      const choices=[{label:"自动匹配",index:0},...familyNames.slice(1).map((label,i)=>({label,index:i+1}))];
+      const selected=await vscode.window.showQuickPick(choices,{title:"为 "+petIdentity(owner.route).name+" 选择桌宠角色",placeHolder:"只改变本机显示的角色"});
+      const latest=selectedModel(entry.last?.snapshot);
+      if(!selected||entry.closed||!allowed()||latest?.root!==owner.root||latest.route!==owner.route||Date.now()-lastPetReceipt>=18000)return;
+      const override=selected.index||undefined;
+      await context.globalState.update(owner.key,override);
+      const active=selectedModel(entry.last?.snapshot);
+      if(entry.closed||!allowed()||active?.root!==owner.root||active.route!==owner.route||Date.now()-lastPetReceipt>=18000)return;
+      entry.last={...entry.last,snapshot:{...entry.last.snapshot,petCharacter:override}};
+      const character=petIdentity(owner.route,override);
+      pet.remap(owner.root,owner.route,override);
+      void panel.webview.postMessage({type:"fish-character",root:owner.root,owner:owner.token,index:character.index});
+    }finally{pickingCharacter=false;}
+  }
   function hint(reason,reload=false){const [title,detail]=setupHints[reason]||setupHints["local-error"];deliver({type:"notice",reason,title,detail,reload,setup:reason==="missing"})}
-  panel.onDidDispose(()=>{entry.closed=true;panels.delete(root);if(entry.feed)void entry.feed.close()});
+  panel.onDidDispose(()=>{entry.closed=true;pet.dispose();panels.delete(root);if(entry.feed)void entry.feed.close()});
   panel.webview.onDidReceiveMessage(msg=>{
     if(entry.closed||!msg||typeof msg!=="object")return;
-    if(["pin","files","handoff","decision"].includes(msg.type)){
-      void desk.action(msg).catch(()=>{if(!entry.closed)vscode.window.showErrorMessage("本次会话操作未完成。请核对项目路径与当前会话后重试。")});
+    if(msg.type==="fish-character-pick"){
+      void chooseCharacter(msg).catch(()=>{if(!entry.closed)vscode.window.showWarningMessage("这次角色选择未能保存，可以再选一次。");});
       return;
     }
-    if(msg.type==="ready"){sendPrefs();if(entry.last)void panel.webview.postMessage(entry.last);return}
+    if(msg.type==="fish-toggle"&&allowed()){
+      if(pet.isOn()){savePet(fishKey,false);pet.close();}else pet.start();
+      return;
+    }
+    if(msg.type==="fish-quiet"&&allowed()&&typeof msg.value==="boolean"){applyQuiet(msg.value);return;}
+    if(["pin","files","handoff","decision"].includes(msg.type)){
+      const switching=msg.type==="pin"&&allowed()&&entry.feed&&typeof msg.id==="string"&&
+        (msg.id===""||/^ses_[A-Za-z0-9_-]{8,120}$/.test(msg.id))&&msg.id!==desk.selection();
+      const attempt=switching?++pinTurn:0;
+      if(switching)pet.switching();
+      void desk.action(msg).catch(()=>{
+        if(entry.closed)return;
+        if(attempt&&attempt===pinTurn){
+          const selection=desk.selection(),last=entry.last,s=last?.snapshot;
+          const fresh=allowed()&&last?.type==="status"&&s?.mode==="live"&&s.watch===selection&&
+            (!selection||!s.root||s.root.id===selection)&&["ready","waiting"].includes(s.connection)&&Date.now()-lastPetReceipt<18000;
+          pet.accept(fresh?last:{type:"notice",reason:"lost"},selection,lastPetReceipt);
+          void panel.webview.postMessage({type:"fish-pin-resolved",requested:msg.id,selection,snapshot:fresh?s:null});
+        }
+        vscode.window.showErrorMessage("本次会话操作未完成。请核对项目路径与当前会话后重试。");
+      });
+      return;
+    }
+    if(msg.type==="ready"){sendPrefs();fishNotice();if(restorePet){restorePet=false;if(allowed()&&context.workspaceState.get(fishKey,false)===true)pet.start();}if(entry.last)void panel.webview.postMessage(entry.last);return}
     if(msg.type==="setup"&&entry.last?.reason==="missing"){void changeSettings("setup");return}
-    if(msg.type==="models"||msg.type==="effort"){void changeSettings(msg.type);return}
+    if(["models","effort","planning"].includes(msg.type)){void changeSettings(msg.type);return}
     if(msg.type==="reload"&&entry.last?.type==="notice"&&entry.last.reload===true)void vscode.commands.executeCommand("workbench.action.reloadWindow");
   });
   try{
@@ -167,6 +252,21 @@ async function openPanel(context,choose=""){
       const previous=await readUserProfile();
       const available=await availableModels(root);
       if(entry.closed)return;
+      if(kind==="planning"&&previous){
+        const defaults={label:"沿用项目规划设置",description:"项目指定的规划模型与档位优先，其余沿用主控"},choose={label:"给规划单独选模型",description:previous.planning||"从本人 Kilo 配置中选择"};
+        const choice=await vscode.window.showQuickPick([defaults,choose],{title:"规划岗位模型"});
+        if(!choice)return;
+        const next={...previous,effort:{...previous.effort}};
+        if(choice===defaults){delete next.planning;delete next.effort.planning}
+        else{
+          const route=await chooseRoute(available,"选择擅长规划的模型","planning",previous.planning);if(!route)return;
+          next.planning=route;
+          if(previous.planning!==route || !Object.hasOwn(next.effort,"planning")){const m=available.find(m=>m.route===route);next.effort.planning=highest(m?.variants,m?.variantLevels)}
+        }
+        if(entry.closed)return;
+        await saveProfile(next,previous);entry.pair=next;sendPrefs();
+        void vscode.window.showInformationMessage("已保存规划岗位。待当前任务结束后重载窗口，新会话生效。");return;
+      }
       const listed=new Set(available.map(m=>m.route));
       const knownPair=build&&previous&&listed.has(previous.lead)&&listed.has(previous.vision)&&(!previous.review||listed.has(previous.review));
       const reusable=knownPair&&previous.effort!==undefined;
@@ -220,7 +320,7 @@ function activate(context){
   if(vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32")void prepareUserProfile().catch(()=>{});
   status=vscode.window.createStatusBarItem("teamagentStudio.open",vscode.StatusBarAlignment.Left,110);
   status.text="$(organization) 协作舱";status.name="TeamAgent 协作舱";status.tooltip="打开本项目的 TeamAgent 协作舱";status.command="teamagentStudio.open";
-  status.show();context.subscriptions.push(status,vscode.commands.registerCommand("teamagentStudio.open",()=>openPanel(context)),vscode.commands.registerCommand("teamagentStudio.models",()=>openPanel(context,"models")),vscode.commands.registerCommand("teamagentStudio.effort",()=>openPanel(context,"effort")));
+  status.show();context.subscriptions.push(status,vscode.commands.registerCommand("teamagentStudio.planning",()=>openPanel(context,"planning")),vscode.commands.registerCommand("teamagentStudio.open",()=>openPanel(context)),vscode.commands.registerCommand("teamagentStudio.models",()=>openPanel(context,"models")),vscode.commands.registerCommand("teamagentStudio.effort",()=>openPanel(context,"effort")));
   context.subscriptions.push(vscode.commands.registerCommand("teamagentStudio.disableProject",async()=>{
     if(!vscode.workspace.isTrusted||vscode.env.remoteName)return;
     const folder=await pick();if(!folder)return;
@@ -240,6 +340,6 @@ function activate(context){
   const prep=()=>{void prepSingle().catch(()=>{})};prep();
   context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(prep),vscode.workspace.onDidChangeWorkspaceFolders(prep));
 }
-async function deactivate(){await Promise.all([...panels.values()].map(async e=>{e.closed=true;if(e.feed)await e.feed.close()}));panels.clear()}
+async function deactivate(){await Promise.all([...panels.values()].map(async e=>{e.closed=true;e.pet?.dispose();if(e.feed)await e.feed.close()}));panels.clear()}
 module.exports={activate,deactivate};
 

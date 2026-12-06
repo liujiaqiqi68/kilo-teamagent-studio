@@ -3,6 +3,12 @@ const fs=require("node:fs/promises"),path=require("node:path"),crypto=require("n
 const {routeOK,SLOTS}=require("./personal.cjs");
 // The six source templates are identical in the published 1.3.1, 1.4.1 and 1.4.2 tags.
 const releasedByHash=new Map([
+  ["ae9dc61e822ee8861de50a349d26e96645e3e979fcd7f36515876159f78e6b82","teamagent.md"],
+  ["5e29655bf5db408c85ef313f2dc2be926e24187239db0b14af5d30689f6d9f19","teamagent-review.md"],
+  ["f4e5ebd8b7d70430489329c8f852a8bfbb167204fdd5956a8893c43680e15f85","teamagent-api.md"],
+  ["795a0b99f0ddd52272c6e91aa868cea4bfb6aeeab9ce413847b8be49b8687928","teamagent-web.md"],
+  ["1f0cfc7eb69c2a45399978b53971582f5049161bbdd3075ebb3540c40a2ff9a6","teamagent-vision.md"],
+  ["5ba19e5f056b36cbca57c76d566ca800a75be7cb9041c34b5ac2295babb16c6b","command.md"],
   ["0808b76e36aa06cd3397a82dc3a9a20747703abb1785bf4addeaedf74be2dbe1","teamagent.md"],
   ["233424183957f94b71decf73a4a3ad630931ea36d6d3fcd690fc641909ba6e64","teamagent-review.md"],
   ["5f0bbc6660f47fb5543c9d28d55ecad29e1fbd5832421559ebade6959b9e00e6","teamagent-api.md"],
@@ -59,7 +65,7 @@ async function readTeamModels(project){
 }
 async function offerComparison(dest,bytes){
   // Kilo loads Markdown under agents/ and commands/. This suffix keeps the comparison inactive.
-  for(const f of [dest+".teamagent-new",dest+".1.5.0.teamagent-new"]){
+  for(const f of [dest+".teamagent-new",dest+".1.6.0.teamagent-new"]){
     try{await fs.writeFile(f,bytes,{flag:"wx"});return {file:f,created:true}}
     catch(e){
       if(e.code!=="EEXIST")throw e;
@@ -80,12 +86,21 @@ async function upgradeTeamTemplates(project,starter){
     const local=await realLocation(process.env.LOCALAPPDATA||path.join(os.homedir(),".local","share"));
     const store=path.join(local,"TeamAgentStudio"),backups=path.join(store,"template-backups",key);
     const rel=path.relative(root,backups),privateStore=path.isAbsolute(rel)||rel===".."||rel.startsWith(".."+path.sep);
-    for(const name of releasedByHash.values()){
+    for(const name of new Set([...releasedByHash.values(),"teamagent-plan.md"])){
       const relative=name==="command.md"?".kilo/commands/teamagent.md":".kilo/agents/"+name;
       const dest=path.join(root,relative),parent=path.dirname(dest);
       const record={file:relative,status:"missing"};records.push(record);
       if(!await checkedDir(parent))continue;
-      const st=await entry(dest);if(!st)continue;
+      const st=await entry(dest);
+      if(!st && name==="teamagent-plan.md"){
+        const template=await fs.readFile(path.join(starter,name),"utf8");
+        const primary=await fs.readFile(path.join(parent,"teamagent.md"),"utf8");
+        const variant=/^variant: ("[^"\r\n]{1,160}")$/m.exec(normalize(primary))?.[1];
+        const text=normalize(template).replace("@@GLM@@",bindings.lead||SLOTS.lead).replace("@@VARIANT@@",variant?"variant: "+variant+"\n":"");
+        try{await fs.writeFile(dest,text,{flag:"wx"});record.status="added"}catch(err){if(err.code!=="EEXIST")throw err}
+        continue;
+      }
+      if(!st)continue;
       if(!st.isFile()||st.isSymbolicLink()){record.status="conflict";continue}
       const target=normalize(await fs.readFile(path.join(starter,name),"utf8"));
       if(st.size>256*1024){

@@ -1,4 +1,6 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const os=require("node:os");
@@ -6,7 +8,7 @@ const path=require("node:path");
 const crypto=require("node:crypto");
 const {runWorkflow,validatePlan,ledgerFile,readLedger,registerNativePlan,registerIntent}=require("../extension/workflow.cjs");
 const {permitted}=require("../extension/workflow-tools.cjs");
-const box=fs.mkdtempSync(path.join(os.tmpdir(),"team-workflow-test-"));
+const box=lab.scratch("team-workflow-test-");
 process.env.LOCALAPPDATA=path.join(box,"user");
 const root=path.join(box,"work");fs.mkdirSync(root);
 const id=()=>"ses_"+crypto.randomUUID().replaceAll("-","");

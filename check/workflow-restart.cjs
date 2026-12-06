@@ -1,4 +1,6 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 // Exercise the OS lock and durable ledger across an actual process death. Kilo is replaced
 // only for this crash-window test; workflow-native.py exercises the live session API.
 const assert=require("node:assert/strict");
@@ -7,6 +9,7 @@ const {spawn}=require("node:child_process"), {randomUUID}=require("node:crypto")
 const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
 
 async function child(ext,box,session,mode){
+  lab.source(ext);lab.owned(box);
   const root=path.join(box,"project");process.env.LOCALAPPDATA=path.join(box,"profile");
   const {runWorkflow}=require(path.join(ext,"workflow.cjs"));
   const ref={A:"ses_a0000001",B:"ses_b0000002"};
@@ -41,9 +44,9 @@ async function child(ext,box,session,mode){
 }
 async function run(){
   if(process.argv[2]==="child")return child(...process.argv.slice(3));
-  const ext=path.resolve(process.argv[2]||path.join(__dirname,"../extension"));
+  const ext=lab.source(process.argv[2]||path.join(__dirname,"../extension"));
   for(const mode of ["before-id","after-send"]){
-    const box=fs.mkdtempSync(path.join(os.tmpdir(),"team-crash-"));fs.mkdirSync(path.join(box,"project"));
+    const box=lab.scratch("team-crash-");fs.mkdirSync(path.join(box,"project"));
     const session="ses_"+randomUUID();
     function start(mode){
       const p=spawn(process.execPath,[__filename,"child",ext,box,session,mode],{windowsHide:true});

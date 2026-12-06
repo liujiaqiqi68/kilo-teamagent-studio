@@ -1,6 +1,10 @@
+import {execFile} from "node:child_process";
+import {fileURLToPath} from "node:url";
 // Inspect only the disposable VS Code window launched by check/editor.py on its own loopback port.
 import fs from "node:fs/promises";import path from "node:path";
 const [box,port,out]=process.argv.slice(2);const pause=ms=>new Promise(r=>setTimeout(r,ms));
+import lab from "./testlab.cjs";
+lab.owned(box);lab.owned(out);
 const assert=(v,s)=>{if(!v)throw Error(s)};
 const note=s=>fs.appendFile(path.join(box,"cdp.events"),s+"\n");
 const exists=p=>fs.stat(path.join(box,p)).then(()=>true,()=>false);
@@ -55,20 +59,50 @@ async function inspectUpgrade(mode,version){
   const id=JSON.parse(await fs.readFile(path.join(box,"retained-session.json"),"utf8")).id;
   const main=await wait(()=>context("!!document.querySelector('.monaco-workbench')"));
   const board=await wait(()=>context("document.querySelector('#project')?.textContent==='升级前保留的示例任务'"));
+  if(mode==="upgrade-observe"){
+    assert(await board.read("document.querySelector('#source').dataset.kind==='ready'"),"not a live retained session");
+    const observed=await board.read("({root:current?.root?.id,pet:document.querySelector('#fishPanel')?.dataset.kind??null})");
+    assert(observed.root===id,"session changed between installed versions");
+    if(version==="1.7.0"){
+      assert(observed.pet&&!['offline','stale','switch','wait'].includes(observed.pet),"upgraded primary pet offline");
+      await shot(main.l,"升级后-主代理桌宠.png");
+    }
+    await fs.writeFile(path.join(out,"real-upgrade-view-"+version+".json"),JSON.stringify({version,retained:true,ready:true,pet:observed.pet}));
+    await fs.writeFile(path.join(box,"view-"+version+".done"),"verified real retained session");return;
+  }
   if(mode==="upgrade-seed"){
     await board.read("(()=>{const s=document.querySelector('#rootSelect');s.value="+JSON.stringify(id)+";s.dispatchEvent(new Event('change'))})()");
-    await wait(()=>board.read("document.querySelector('#caption').textContent.includes('已固定')"));
-    await board.read("document.querySelector('#files').click()");
-    await wait(()=>main.read("!!document.querySelector('.quick-input-widget input:focus')"),15000);
-    await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
-    await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65});
-    await main.l.send("Input.insertText",{text:path.join(box,"示例 项目","upgraded.csv")});
+    await wait(()=>board.read("document.querySelector('#caption').textContent.includes('已固定') && !document.querySelector('#files').disabled && document.querySelector('#source').dataset.kind==='ready'"));
+    if(process.env.TEAMAGENT_PIN_FIXTURE==="1"){
+      await fs.writeFile(path.join(box,"view-"+version+".done"),"old UI pin verified");return;
+    }
+    await main.l.send("Page.bringToFront");
+    await board.read("document.querySelector('#files').focus();document.querySelector('#files').click()");
+    let usedNative=false,picker;
+    const native=new Promise(resolve=>execFile(process.env.TEAMAGENT_LAB_PYTHON,["-B",fileURLToPath(new URL("./select-test-file.py",import.meta.url)),box],{windowsHide:true,timeout:15000},error=>resolve(!error)));
+    try {
+      const quick=wait(()=>context("(()=>{const box=[...document.querySelectorAll('.quick-input-widget')].find(x=>x.getClientRects().length&&getComputedStyle(x).display!=='none');const e=box?.querySelector('input');if(!e)return false;e.focus();return true})()"),15000);
+      const first=await Promise.race([quick.then(v=>({picker:v})),native.then(v=>v?{native:true}:quick.then(p=>({picker:p})))]);
+      usedNative=first.native;picker=first.picker;
+    } catch(err){
+      await fs.writeFile(path.join(box,"picker-diagnostic.json"),JSON.stringify({button:await board.read("({locked:document.querySelector('#files').disabled,text:document.querySelector('#files').textContent.slice(0,25),source:document.querySelector('#source').dataset.kind})"),widget:await main.read("Array.from(document.querySelectorAll('.quick-input-widget')).map(e=>({visible:e.offsetHeight>0,inputs:e.querySelectorAll('input').length}))")}));
+      throw err;
+    }
+    if(!usedNative){
+    await picker.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+    await picker.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65});
+    await picker.l.send("Input.insertText",{text:path.join(box,"示例 项目","upgraded.csv")});
     await pause(420);
-    await main.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
-    await main.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await picker.l.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await picker.l.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    }
     await wait(()=>board.read("document.querySelector('#files').textContent.includes('1')"),15000);
   }else{
     await wait(()=>board.read("document.querySelector('#rootSelect').value==="+JSON.stringify(id)+" && document.querySelector('#files').textContent.includes('1')"));
+    if(version==="1.7.0"){
+      assert(await board.read("document.querySelectorAll('#fishPanel').length===1 && document.querySelector('#source').dataset.kind==='ready' && !['offline','stale','switch','wait'].includes(document.querySelector('#fishPanel').dataset.kind)"),"new fish panel does not follow retained session");
+      await fs.writeFile(path.join(out,"fish-inplace.json"),JSON.stringify({version,real_editor:true,pinned_session:true,registered_file_preserved:true,fish_state:await board.read("document.querySelector('#fishPanel').dataset.kind")},null,2));
+    }
     await shot(main.l,"升级后-原会话与文件登记.png");
     await board.read("document.querySelector('#handoff').click()");
     await wait(()=>exists("old-baseline-confirmed"),13000);
@@ -174,6 +208,24 @@ try{
  await fs.writeFile(path.join(box,"start.job"),"start");
  await wait(()=>b.read("Number(document.querySelector('#working').textContent)>0"),35000);
  const fleet=process.argv[5]==="fleet";
+ if(!fleet){
+   assert(await b.read("document.querySelector('#fishCounts').textContent===document.querySelector('#observed').textContent+' 个子会话 · '+document.querySelector('#working').textContent+' 个执行中'"),"fish counters diverge from selected live feed");
+   await wait(()=>b.read("document.querySelector('#fishModel').textContent==='text-demo' && !document.querySelector('#fishDesktop').hidden"),10000);
+   await b.read("document.querySelector('#fishCharacter').click()");
+   const pickPoint=await wait(()=>main.read("(()=>{const w=[...document.querySelectorAll('.quick-input-widget')].find(x=>x.offsetHeight&&x.innerText.includes('text-demo'));const line=w&&[...w.querySelectorAll('.monaco-list-row')].find(x=>x.innerText.trim()==='GLM');if(!line)return null;const q=line.getBoundingClientRect();return {x:q.x+q.width/2,y:q.y+q.height/2};})()"),10000);
+   await main.l.send("Input.dispatchMouseEvent",{type:"mousePressed",...pickPoint,button:"left",clickCount:1});
+   await main.l.send("Input.dispatchMouseEvent",{type:"mouseReleased",...pickPoint,button:"left",clickCount:1});
+   await wait(()=>b.read("document.querySelector('#fishFace')?.getAttribute('aria-label')?.includes('GLM')"),8000);
+   await b.read("document.querySelector('#fishDesktop').click()");
+   await wait(()=>b.read("document.querySelector('#fishDesktop').getAttribute('aria-pressed')==='true'"),11000);
+   await b.read("document.querySelector('#fishQuiet').click()");
+   assert(await b.read("document.querySelector('#fishQuiet').getAttribute('aria-pressed')==='true'"),"quiet toggle");
+   await b.read("document.querySelector('#fishQuiet').click();document.querySelector('#fishAction').click()");
+   assert(await b.read("document.querySelector('#details').open && document.querySelectorAll('.detailRow').length>0"),"fish task action opens real session details");
+   await b.read("document.querySelector('#close').click()");
+   await b.read("document.querySelector('#fishDesktop').click()");
+   await wait(()=>b.read("document.querySelector('#fishDesktop').getAttribute('aria-pressed')==='false'"),5000);
+ }
  if(fleet)await wait(()=>b.read("Number(document.querySelector('#working').textContent)>=8"),6500).catch(()=>{});
  if(!fleet){
    await shot(main.l,"编辑器实测-派单中.png");
@@ -193,6 +245,11 @@ try{
    await b.read("document.querySelector('#formation').click()");
    assert(await b.read("document.querySelectorAll('#crew .node').length===51"),"all 50 child avatars");
    await shot(main.l,"编辑器实测-50个子任务.png");
+ }
+ if(!fleet){
+   const f=await b.read("({kind:document.querySelector('#fishPanel').dataset.kind,count:document.querySelector('#fishCounts').textContent,source:document.querySelector('#source').dataset.kind})");
+   assert(f.source==="ready"&&f.count==="7 个子会话 · 0 个执行中"&&["ended","issue"].includes(f.kind),"a session-end must not imply verified delivery");
+   await fs.writeFile(path.join(out,"fish-real-editor.json"),JSON.stringify({real_editor:true,real_kilo:true,provider:"synthetic-loopback",busy_counters_match:true,task_action:true,quiet_toggle:true,native_handshake_from_installed_VSIX:true,primary_model_receipt:"text-demo",actual_alias_pick:"GLM",rendered_character_after_choice:true,final:f},null,2));
  }
  await b.read("document.querySelector('#all').click()");
  assert(await b.read("document.querySelector('dialog').open && document.querySelectorAll('.detailRow').length==="+(fleet?51:8)),"missing rendered children");

@@ -1,12 +1,15 @@
 """Exercise reviewer selection in the official Kilo binary, including the actual subagent HTTP route and variant."""
-import json, os, secrets, socket, subprocess, sys, tempfile, time
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import json, os, secrets, socket, subprocess, sys, time
 from pathlib import Path
 import fixture
 from lab import make_env, configure
 
 root=Path(__file__).resolve().parents[1]
-exe=Path(sys.argv[1]); out=Path(sys.argv[2]); ext=Path(sys.argv[3]).resolve() if len(sys.argv)>3 else root/"extension"
-box=Path(tempfile.mkdtemp(prefix="ta-review-live-")).resolve(); project=box/"work"; project.mkdir()
+exe=local_input(sys.argv[1]); out=testlab.export_to(Path(sys.argv[2])); ext=testlab.on_d(sys.argv[3]) if len(sys.argv)>3 else root/"extension"
+box=testlab.scratch("ta-review-live-"); project=box/"work"; project.mkdir()
 env=make_env(box)
 env.update({"NPM_CONFIG_REGISTRY":"http://127.0.0.1:1","NPM_CONFIG_FETCH_RETRIES":"0","KILO_DISABLE_TELEMETRY":"1"})
 subprocess.run(["git","init","--quiet",str(project)],env=env,check=True,capture_output=True)

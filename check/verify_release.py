@@ -1,10 +1,13 @@
 """Validate the delivered bytes and run native compatibility and desktop checks on disconnected synthetic fixtures."""
+import testlab
+testlab.start(__file__)
+from materials import local_input
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from zipfile import ZipFile
 import hashlib,json,os,subprocess,sys
-root=Path(__file__).resolve().parents[1];check=root/"check";ev=root/"evidence"
-code,kilo_vsix,kilo25,kilo32=map(Path,sys.argv[1:5])
+root=Path(__file__).resolve().parents[1];check=root/"check";ev=testlab.evidence_dir()
+code=testlab.editor_program(sys.argv[1]); kilo_vsix,kilo25,kilo32=map(local_input,sys.argv[2:5])
 python=[sys.executable,"-B","-X","utf8"]
 def run(args):
     subprocess.run(list(map(str,args)),check=True,timeout=380,cwd=root)
@@ -13,7 +16,7 @@ def desktop():
         run(python+[check/"editor.py",code,kilo_vsix]+flag)
 def native():
     if len(sys.argv)>5:
-        for version in (kilo25,kilo32):run(python+[check/"session-roots.py",version,sys.argv[5]])
+        for version in (kilo25,kilo32):run(python+[check/"session-roots.py",version,local_input(sys.argv[5])])
     run(python+[check/"two_colleagues.py",kilo25,kilo32])
     run(python+[check/"recovery.py",kilo32])
     run(python+[check/"protected.py",kilo25,49])
@@ -28,7 +31,8 @@ def sums(raw):return {name:sha for sha,name in (line.split("  ",1) for line in r
 vhash=digest(vsix.read_bytes());zhash=digest(zip_path.read_bytes())
 assert sums((dist/"SHA256SUMS.txt").read_text())=={vsix.name:vhash,zip_path.name:zhash}
 with ZipFile(zip_path) as z:
-    assert z.testzip() is None and len(z.namelist())==5
+    assert z.testzip() is None and len(z.namelist())==6
+    assert z.read("TeamAgent-Companion.html")==(dist/"TeamAgent-Companion.html").read_bytes()
     assert z.read("visual-check.png")== (root/"assets/visual-check.png").read_bytes()
     assert z.read("LICENSE.txt")== (root/"LICENSE").read_bytes()
     assert z.read("QUICKSTART.md")== (root/"docs/quickstart.md").read_bytes()

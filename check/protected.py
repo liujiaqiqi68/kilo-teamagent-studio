@@ -1,12 +1,15 @@
 """Real password-protected Windows Kilo + two loopback-only synthetic model providers."""
+import testlab
+testlab.start(__file__)
+from materials import local_input
 from pathlib import Path
-import base64, concurrent.futures, json, os, secrets, socket, subprocess, sys, tempfile, time
+import base64, concurrent.futures, json, os, secrets, socket, subprocess, sys, time
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 import fixture
 from lab import make_env,configure
-ROOT=Path(__file__).resolve().parents[1];exe=Path(sys.argv[1])
-out=Path(tempfile.mkdtemp(prefix="tstudio-protected-")).resolve(); project=out/"project";project.mkdir()
+ROOT=Path(__file__).resolve().parents[1];exe=local_input(sys.argv[1])
+out=testlab.scratch("tstudio-protected-"); project=out/"project";project.mkdir()
 jobs=int(sys.argv[2]) if len(sys.argv)>2 and sys.argv[2].isdigit() else 6
 test_approval="--approval" in sys.argv
 env=make_env(out);f=fixture.Fixture(project,jobs);f.release_workers.clear();f.start()
@@ -82,7 +85,7 @@ try:
     if test_approval:result["real_permission_wait_and_recovery"]=True
     if restart:result["reattached_after_Kilo_restart_with_new_port_and_password"]=True
     suffix=("-"+str(jobs+1)+"children" if jobs!=6 else "")+("-approval" if test_approval else "")+("-restart" if restart else "")
-    (ROOT/"evidence"/("protected-"+health["version"]+suffix+".json")).write_text(json.dumps(result,indent=2),encoding="utf-8");print(result,flush=True)
+    (testlab.evidence_dir()/("protected-"+health["version"]+suffix+".json")).write_text(json.dumps(result,indent=2),encoding="utf-8");print(result,flush=True)
 finally:
     f.release_workers.set()
     for p in (probe,server):

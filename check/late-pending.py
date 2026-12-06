@@ -1,16 +1,21 @@
 """Attach the real observer after native questions/permissions exist, using one authenticated disposable Kilo instance."""
-import argparse,base64,concurrent.futures,json,os,secrets,socket,subprocess,sys,tempfile,time
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import argparse,base64,concurrent.futures,json,os,secrets,socket,subprocess,sys,time
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import build_opener,ProxyHandler,Request
 import fixture
 from lab import make_env,configure
 ap=argparse.ArgumentParser();ap.add_argument("kilo",type=Path);ap.add_argument("--source",type=Path,default=Path(__file__).resolve().parents[1]);ap.add_argument("--evidence",type=Path)
-o=ap.parse_args();source=o.source.resolve();exe=o.kilo.resolve(strict=True);box=Path(tempfile.mkdtemp(prefix="teamagent-late-pending-")).resolve()
+o=ap.parse_args()
+if o.evidence: o.evidence=testlab.export_to(o.evidence)
+source=testlab.on_d(o.source);exe=local_input(o.kilo);box=testlab.scratch("teamagent-late-pending-")
 print("Isolated late observer",box,flush=True)
 project=box/"project";project.mkdir();panel=box/"panel";panel.mkdir()
 fixture_model=fixture.Fixture(project,2);fixture_model.start();env=make_env(box)
-env.update({"TMP":str(box),"TEMP":str(box),"KILO_SERVER_PASSWORD":secrets.token_hex(24)})
+env.update({"KILO_SERVER_PASSWORD":secrets.token_hex(24)})
 base=None;native=None;pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);opener=build_opener(ProxyHandler({}))
 def call(route,obj=None,t=12,auth=True):
     headers={"Content-Type":"application/json"}

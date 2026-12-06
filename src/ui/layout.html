@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__SCRIPT_NONCE__'; style-src 'unsafe-inline'; img-src data:; connect-src 'none';"><title>TeamAgent · 协作舱</title><style>/*__STYLE__*/</style></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__SCRIPT_NONCE__'; style-src 'unsafe-inline'; img-src data:; connect-src 'none';"><title>TeamAgent · 协作舱</title><style>/*__STYLE__*/
+/*__FISH_STYLE__*/</style></head>
 <body>
 <header class="top"><div class="topInner"><div class="identity"><span class="mark" aria-hidden="true"><i></i></span>TeamAgent<span class="word">协作舱</span></div><div class="topRight"><button id="myModels" hidden>我的模型</button><button id="myEffort" hidden>我的档位</button><span id="source" class="source">读取中</span><button id="setupTeam" hidden>配置团队</button><button id="reloadHost" hidden>重载窗口</button></div></div></header>
 <main><div class="intro"><div><div class="kicker"><b></b> 团队任务</div><h1 id="project">等待任务</h1><p id="caption">正在准备协作舱…</p></div><div class="metrics" aria-label="计划与实际派单"><div><strong id="planned">—</strong><span>计划</span></div><div><strong id="observed">—</strong><span>实派</span></div><div><strong id="done">—</strong><span>已结束</span></div><div><strong id="failed">—</strong><span>失败</span></div></div></div>
 <div class="countFoot"><span id="planSource"></span><span>执行中 <b id="working">—</b> · 已见峰值 <b id="peak">—</b></span><span>已结束含失败，按实际子会话去重。</span></div>
+/*__FISH_MARKUP__*/
 <p id="noDispatch" class="noDispatch" role="status" hidden><strong>未派单／单人完成</strong> <span id="noDispatchDetail"></span></p>
 <section id="sessionTools" class="sessionTools" aria-label="会话与交接" hidden>
 <label class="sessionPick" for="rootSelect"><span id="sessionCount">查看会话</span><select id="rootSelect" aria-label="选择固定的团队会话"></select></label>
@@ -14,7 +16,7 @@
 <div class="board"><section class="bay" aria-labelledby="bayHeading"><div class="sectionHead"><div><span class="locator"></span><h2 id="bayHeading">协作现场</h2></div><div class="fleetTools"><span id="bayStatus" class="mono">准备中</span><button id="formation" hidden>看全员</button></div></div><div class="scene" id="scene"><canvas id="space" aria-hidden="true"></canvas><div class="sceneKey"><i></i> 活动连线</div><div id="crew"></div><div class="deckMark" id="deckMark" aria-hidden="true">TEAMAGENT</div></div><div class="bayFoot"><span class="tinyLight"></span><div><b id="signalTitle">主控动态</b><span id="signal">正在读取…</span></div></div></section>
 <section class="tasks" aria-labelledby="taskHead"><div class="sectionHead"><div><span class="bars"></span><h2 id="taskHead">谁在做什么</h2></div><span id="rosterCount" class="minor">—</span></div><div id="roster" class="roster"></div></section></div>
 <section class="log"><div class="logHead"><div><span class="pulseIcon">⌁</span><h2>最近动态</h2></div><button id="all">全部任务 <span>↗</span></button></div><ol id="events"></ol></section>
-<details id="profileRoutes" class="workflow profileRoutes" hidden><summary><strong>个人模型与档位</strong></summary><dl><div><dt>主控与后端</dt><dd id="profileLead"></dd></div><div><dt>前端与看图</dt><dd id="profileVision"></dd></div><div><dt>复核</dt><dd id="profileReview"></dd></div></dl></details>
+<details id="profileRoutes" class="workflow profileRoutes" hidden><summary><strong>个人模型与档位</strong></summary><dl><div><dt>主控与后端</dt><dd id="profileLead"></dd></div><div><dt>规划 <button id="plannerSettings" title="更改个人规划模型">设置</button></dt><dd id="profilePlanner"></dd></div><div><dt>前端与看图</dt><dd id="profileVision"></dd></div><div><dt>复核</dt><dd id="profileReview"></dd></div></dl></details>
 <footer><span id="clock">—</span></footer></main>
 <dialog id="details"><div class="dialogHead"><div><div class="kicker"><b></b> 会话记录</div><h2 id="detailHeading">全部任务</h2></div><button id="close" aria-label="关闭任务清单">×</button></div><div id="detailList"></div></dialog>
 <dialog id="decisionDialog" class="decisionDialog" aria-labelledby="decisionTitle"><form id="decisionForm">
@@ -27,5 +29,6 @@
 <label for="decisionNext">下一步及通过条件<textarea id="decisionNext" rows="2" maxlength="1000" required></textarea></label>
 </div><div class="decisionFoot"><button id="decisionCancel" type="button">取消</button><button id="decisionSave" type="submit">核对并登记</button></div>
 </form></dialog>
-<script nonce="__SCRIPT_NONCE__">/*__ART__*/</script><script nonce="__SCRIPT_NONCE__">/*__FLEET__*/</script><script nonce="__SCRIPT_NONCE__">/*__APP__*/</script></body></html>
+<script nonce="__SCRIPT_NONCE__">/*__ART__*/</script><script nonce="__SCRIPT_NONCE__">/*__FLEET__*/</script><script nonce="__SCRIPT_NONCE__">/*__PET_STATE__*/
+/*__FISH_SCRIPT__*/</script><script nonce="__SCRIPT_NONCE__">/*__APP__*/</script></body></html>
 

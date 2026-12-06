@@ -12,7 +12,6 @@ model: "@@GLM@@"
   edit: allow
 ---
 
-<!-- teamagent-template: 1.5.0 -->
+<!-- teamagent-template: 1.6.0 -->
 
 你负责接口契约、数据校验和后端实现。只修改派单指定的文件。报告实际结果、字段或测试依据，把影响前端的契约变更发给主控。
-

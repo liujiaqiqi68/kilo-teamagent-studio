@@ -1,12 +1,15 @@
 """Open one legacy project concurrently in two official Kilo runtimes, using different OS profiles, URLs, keys and aliases."""
-import base64,concurrent.futures,hashlib,json,secrets,socket,subprocess,sys,tempfile,time
+import testlab
+testlab.start(__file__)
+from materials import local_input
+import base64,concurrent.futures,hashlib,json,secrets,socket,subprocess,sys,time
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 from zipfile import ZipFile
 import fixture
 from lab import make_env, isolate_project
 
-root=Path(__file__).resolve().parents[1];work=Path(tempfile.mkdtemp(prefix="tstudio-colleagues-")).resolve()
+root=Path(__file__).resolve().parents[1];work=testlab.scratch("tstudio-colleagues-")
 project=work/"shared project";project.mkdir();isolate_project(project)
 extdir=work/"offline-vsix";package=root/"dist"/("TeamAgent-Studio-"+json.loads((root/"extension/package.json").read_bytes())["version"]+".vsix")
 with ZipFile(package) as z:z.extractall(extdir)
@@ -73,7 +76,7 @@ def check_user(n):
     return {"selected_native_variants":chosen[n],"observed_real_HTTP_effort":expected_wire[n],"official_kilo":version,"local_aliases":list(routes),"same_display_name_for_both_models":True,"actual_message_routes":calls,"child_sessions":3,"four_roles_verified":True,"upstream_model_ids_checked_by_HTTP_servers":True,"credential_checked_by_HTTP_servers":True,"image_read_by_vision_fixture":True}
 procs=[]
 try:
-    for i,(routes,f,ex) in enumerate(zip(users,fixtures,sys.argv[1:3])):
+    for i,(routes,f,ex) in enumerate(zip(users,fixtures,map(local_input,sys.argv[1:3]))):
         f.start();box=work/("private-"+str(i));box.mkdir();env=make_env(box)
         own=Path(env["XDG_CONFIG_HOME"])/"kilo";own.mkdir()
         cfg={"$schema":"https://app.kilo.ai/config.json","model":routes[1],"small_model":routes[0],"shared_agent_board":True,"enabled_providers":[],"provider":{}}
@@ -114,7 +117,7 @@ try:
         for name in [*(x for pair in users for x in pair),*(k for f in fixtures for k in f.secrets.values())]:
             assert name.encode() not in raw
     report={"status":"PASS","real_Kilo_processes":2,"same_project_directory":True,"separate_user_directories":True,"unique_synthetic_gateway_URLs":4,"unique_synthetic_model_keys":4,"legacy_roles_and_detached_assets_preserved":True,"legacy_plugin_registration_removed":True,"Kilo_config_bytes_preserved_by_profile_selection":True,"provider_definitions_preserved_after_native_Kilo_start":True,"personal_aliases_and_credentials_absent_from_project":True,"catalog_read_from_installed_Kilo":True,"native_variants_verified_on_wire":True,"company_gateway_tested":False,"profiles":reports}
-    (root/"evidence/two-colleagues.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8");print("Cross-user routing PASS",[(r["official_kilo"],r["child_sessions"]) for r in reports],flush=True)
+    (testlab.evidence_dir()/"two-colleagues.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8");print("Cross-user routing PASS",[(r["official_kilo"],r["child_sessions"]) for r in reports],flush=True)
 finally:
     for p in procs:
         if p.poll() is None:p.terminate();p.wait(12)

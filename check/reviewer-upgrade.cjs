@@ -1,6 +1,8 @@
 "use strict";
+const lab=require("./testlab.cjs");
+lab.start(__filename);
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto");
-const ext=path.resolve(__dirname,"../extension"),legacy=process.argv[2],evidence=process.argv[3];
+const ext=path.resolve(__dirname,"../extension"),legacy=process.argv[2]&&lab.source(process.argv[2]),evidence=process.argv[3]&&lab.exportTo(process.argv[3]);
 const {upgradeTeamTemplates}=require("../extension/template-upgrade.cjs");
 const {reviewRoute,applyPair,savePair}=require("../extension/personal.cjs");
 const {applyEfforts,saveProfile,readProfile}=require("../extension/effort.cjs");
@@ -16,8 +18,8 @@ const files=async(dir)=>{
   return result;
 };
 async function main(){
-  assert(legacy,"Provide the extension directory from a historical 1.3.1–1.4.2 VSIX");
-  const box=await fs.mkdtemp(path.join(os.tmpdir(),"ta-rev-")),old=require(path.join(legacy,"team.cjs"));
+  assert(legacy,"Provide the extension directory from a historical 1.3.1–1.5.0 VSIX");
+  const box=lab.scratch("ta-rev-"),old=require(path.join(legacy,"team.cjs"));
   process.env.LOCALAPPDATA=path.join(box,"user");
   const projects=["stock","custom"].map(n=>path.join(box,n));
   for(const p of projects){await fs.mkdir(p);assert.equal(await old.createTeam(p,path.join(legacy,"starter"),"local/core","local/vision","high"),"added")}
@@ -25,11 +27,13 @@ async function main(){
   const rules=path.join(stock,".kilo/agents/teamagent.md");
   await fs.writeFile(rules,"\uFEFF"+(await fs.readFile(rules,"utf8")).replace(/\r?\n/g,"\r\n"));
   const initial=await files(stock),upgrade=await upgradeTeamTemplates(stock,path.join(ext,"starter"));
-  assert.equal(upgrade.length,6);assert(upgrade.every(r=>r.status==="updated"),JSON.stringify(upgrade));
+  assert.equal(upgrade.length,7);assert.equal(upgrade.filter(r=>r.status==="updated").length,6,JSON.stringify(upgrade));assert(upgrade.some(r=>r.status==="added"&&r.file.endsWith("teamagent-plan.md")));
   for(const row of upgrade){
-    assert.equal(sha(await fs.readFile(row.backup)),initial[row.file]);
-    assert(row.backup.startsWith(path.join(await fs.realpath(process.env.LOCALAPPDATA),"TeamAgentStudio","template-backups")));
-    assert((await fs.readFile(path.join(stock,row.file),"utf8")).includes("teamagent-template: 1.5.0"));
+    if(row.status==="updated"){
+      assert.equal(sha(await fs.readFile(row.backup)),initial[row.file]);
+      assert(row.backup.startsWith(path.join(await fs.realpath(process.env.LOCALAPPDATA),"TeamAgentStudio","template-backups")));
+    }
+    assert((await fs.readFile(path.join(stock,row.file),"utf8")).includes("teamagent-template: 1.6.0"));
   }
   for(const tool of ["teamagent_run","teamagent_status","teamagent_plan"])assert((await fs.readFile(rules,"utf8")).includes("  "+tool+": allow\r\n"));
   assert((await fs.readFile(path.join(stock,".kilo/agents/teamagent-review.md"),"utf8")).includes('model: "local/vision"'));
@@ -49,7 +53,7 @@ async function main(){
   assert.equal(report.filter(r=>r.status==="custom"&&r.comparison?.endsWith(".teamagent-new")&&r.newComparison).length,2);
   for(const row of report.filter(r=>r.status==="custom")){
     assert.equal(sha(await fs.readFile(path.join(custom,row.file))),customBefore[row.file]);
-    assert((await fs.readFile(path.join(custom,row.comparison),"utf8")).includes("teamagent-template: 1.5.0"));
+    assert((await fs.readFile(path.join(custom,row.comparison),"utf8")).includes("teamagent-template: 1.6.0"));
   }
   assert.equal(await fs.readFile(customRole,"utf8"),"# User role");
   const customAfter=await files(custom);assert(!(await upgradeTeamTemplates(custom,path.join(ext,"starter"))).some(r=>r.newComparison));assert.deepEqual(await files(custom),customAfter);

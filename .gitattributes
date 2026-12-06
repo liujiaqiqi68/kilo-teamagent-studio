@@ -5,4 +5,4 @@ extension/personal.cjs -text
 extension/effort.cjs -text
 extension/starter/*.md -text
 *.png binary
-
+*.exe binary

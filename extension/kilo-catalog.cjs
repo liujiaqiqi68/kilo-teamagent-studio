@@ -6,6 +6,14 @@ function variants(map){
   if(!map||typeof map!=="object"||Array.isArray(map))return [];
   return Object.entries(map).filter(([key,v])=>validVariant(key)&&v&&typeof v==="object"&&!Array.isArray(v)&&v.disabled!==true).map(([key])=>key);
 }
+function variantLevels(map){
+  const pairs=[];
+  for(const key of variants(map)){
+    const level=map[key].reasoningEffort??map[key].reasoning_effort;
+    if(typeof level==="string"&&/^(?:minimal|low|standard|medium|high|xhigh|extra[-_]high|ultra|max|maximum)$/i.test(level))pairs.push([key,level]);
+  }
+  return Object.fromEntries(pairs);
+}
 function publicText(s,fallback){return typeof s==="string"&&s.trim()?s.trim().replace(/[\u0000-\u001f\u007f]+/g," ").slice(0,160):fallback}
 function readRows(raw){
   const rows=[];let route=null,buffer=[];
@@ -20,7 +28,8 @@ function readRows(raw){
     try{
       const model=JSON.parse(buffer.join("\n")),cut=route.indexOf("/");
       rows.push({route,name:publicText(model.name,route.slice(cut+1)),provider:route.slice(0,cut),source:"Kilo 可用模型",
-        image:model.capabilities?.input?.image??null,variants:variants(model.variants),live:true});
+        context:Number.isSafeInteger(model.limit?.context)?model.limit.context:null,output:Number.isSafeInteger(model.limit?.output)?model.limit.output:null,
+        image:model.capabilities?.input?.image??null,variants:variants(model.variants),variantLevels:variantLevels(model.variants),live:true});
     }catch{}
     route=null;buffer=[];
   }
@@ -40,5 +49,5 @@ async function resolvedCatalog(project,executable,configured){
     return result.sort((a,b)=>Number(friendly.has(b.route))-Number(friendly.has(a.route))||a.name.localeCompare(b.name,"zh-CN")||a.route.localeCompare(b.route));
   }catch{return configured}
 }
-module.exports={resolvedCatalog,variants,publicText,readRows};
+module.exports={resolvedCatalog,variantLevels,variants,publicText,readRows};
 

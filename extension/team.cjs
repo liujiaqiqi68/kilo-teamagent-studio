@@ -2,8 +2,8 @@
 const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto");
 const {parseConfig}=require("./host.cjs");
 const {routeOK,SLOTS}=require("./personal.cjs");
-const {resolvedCatalog,variants,publicText}=require("./kilo-catalog.cjs");
-const roles=["teamagent-api","teamagent-web","teamagent-vision","teamagent-review","teamagent"];
+const {resolvedCatalog,variantLevels,variants,publicText}=require("./kilo-catalog.cjs");
+const roles=["teamagent-plan","teamagent-api","teamagent-web","teamagent-vision","teamagent-review","teamagent"];
 async function catalogFor(project,executable){
   const global=path.join(process.env.XDG_CONFIG_HOME||path.join(os.homedir(),".config"),"kilo");
   const models=new Map();
@@ -22,7 +22,7 @@ async function catalogFor(project,executable){
         for(const [mid,model] of Object.entries(provider?.models||{})){
           const route=pid+"/"+mid;if(!routeOK(route)||Object.values(SLOTS).includes(route))continue;
           const inputs=model?.modalities?.input;
-          models.set(route,{route,name:publicText(model?.name,mid),provider:publicText(provider?.name,pid),source,variants:variants(model?.variants),live:false,
+          models.set(route,{route,name:publicText(model?.name,mid),provider:publicText(provider?.name,pid),source,context:Number.isSafeInteger(model?.limit?.context)?model.limit.context:null,output:Number.isSafeInteger(model?.limit?.output)?model.limit.output:null,variants:variants(model?.variants),variantLevels:variantLevels(model?.variants),live:false,
             image:Array.isArray(inputs)?inputs.includes("image"):model?.attachment===true?true:null});
         }
       }
