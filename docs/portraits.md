@@ -17,7 +17,7 @@ py -3 src/build.py --custom-portraits
 
 ## Windows 原生程序
 
-标准发布包包含预编译的 `TeamAgent-Pet.exe`，SHA-256 为 `63527ae2133911d42ec454b6505512f9968bed50476340d101907176adaeac54`。源码在 `desktop/FishPet.cs`。它由 .NET Framework C# 编译器以 WinExe 构建，不需要桌宠服务或网络端口。维护者可在仓库根目录重新编译。不同编译器产生的 PE 标识可能不同。
+标准发布包包含预编译的 `TeamAgent-Pet.exe`，SHA-256 为 `2951a38bda25628793db7be19f65c1399976340958dcd6932e56c582a31aba99`。源码在 `desktop/FishPet.cs`。它由 .NET Framework C# 编译器以 WinExe 构建，不需要桌宠服务或网络端口。维护者可在仓库根目录重新编译。不同编译器产生的 PE 标识可能不同。
 
 ```powershell
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /noconfig /target:winexe /optimize+ /platform:anycpu /codepage:65001 /utf8output /out:extension\desktop\TeamAgent-Pet.exe /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll desktop\FishPet.cs

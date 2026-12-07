@@ -1,8 +1,10 @@
 # TeamAgent Studio · 协作舱
 
+**1.8.0 桌宠操作**　按住人物身体拖到想放的位置，松手会记住落脚点。单击打招呼，悬停看当前进度，右键可跳跃、摇摆、招手或回到右下角。在协作舱点「跳一下」或「更多动作」也能指挥桌面角色。安静模式收起自动动作，手动操作仍有反馈。新的失败可点「收起这条提醒」，保留原始会话和失败计数；审批与提问继续单独显示。
+
 在 Windows 的 VS Code 里，让 Kilo 按依赖并行派出子代理，用源数据核验交付，并在协作舱看到谁动手、谁复核、哪一步被拦下。
 
-**[下载 1.7.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/SHA256SUMS.txt) · [English](README.en.md)
+**[下载 1.8.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/TeamAgent-Studio-1.8.0.vsix)** · [离线 ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/TeamAgent-Studio-1.8.0-offline.zip) · [SHA-256](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/SHA256SUMS.txt) · [English](README.en.md)
 
 ![协作舱显示一个固定会话、另一项任务的待处理提示和队员进度](assets/crew.png)
 
@@ -14,7 +16,7 @@
 2. 等手头任务结束，重载窗口并打开项目文件夹。点左下角 **协作舱**。新项目点 **配置团队**，从自己的 Kilo 配置中选择主控、看图和复核三组模型及各组思考档位。
 3. 在新的 Kilo 会话选择 **Teamagent** 并发任务。多项工作并行时，在 **查看会话** 选定一项；选回 **自动跟随活跃任务** 即可恢复自动切换。
 
-已有协作舱的项目可安装新版并重载。编辑器标签会显示 **协作舱 · v1.7.0 · 项目名**。已知原版岗位模板自动迁移，手改模板保留并生成对照稿。[详细使用说明](docs/quickstart.md)
+已有协作舱的项目可安装新版并重载。编辑器标签会显示 **协作舱 · v1.8.0 · 项目名**。已知原版岗位模板自动迁移，手改模板保留并生成对照稿。[详细使用说明](docs/quickstart.md)
 
 ## 屏幕右下角的主代理
 
@@ -40,4 +42,4 @@
 
 协作舱在个人 Kilo 配置目录登记受管插件，由已启用的项目通过本机回环连接读取会话。模型请求和 API 凭据由 Kilo 管理。已登记文件在本机计算摘要。安装可离线完成，执行模型任务仍需能够访问所选模型服务。
 
-用 Python 3.11 或更新版本在仓库根目录运行 `python src/build.py`，即可在 `dist/` 得到 VSIX、离线 ZIP 和校验清单。1.7.0 的 Windows 运行时在 VS Code 1.132.0、Kilo 7.8.32 和本机模拟模型上经过验证。[构建与测试](docs/testing.md) · [MIT 许可证](LICENSE)
+用 Python 3.11 或更新版本在仓库根目录运行 `python src/build.py`，即可在 `dist/` 得到 VSIX、离线 ZIP 和校验清单。1.8.0 的 Windows 运行时在 VS Code 1.132.0、Kilo 7.8.32 和本机模拟模型上经过验证。[构建与测试](docs/testing.md) · [MIT 许可证](LICENSE)

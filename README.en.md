@@ -1,8 +1,10 @@
 # TeamAgent Studio
 
+**New in 1.8.0.** Drag the character to move it. Its position is remembered. Click to greet, use the board or the context menu to jump, wave or dance, or return to the bottom-right corner. Quiet mode still responds to explicit gestures. Dismiss an individual recent failure without rewriting history. Pending approvals and questions stay visible.
+
 A Windows VS Code extension for following Kilo's multi-agent work. Pin a team session, find the teammate waiting for input, and generate an editable handoff with task status and local file checksums.
 
-**[Download the 1.7.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/TeamAgent-Studio-1.7.0-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.7.0/SHA256SUMS.txt) · [中文说明](README.md)
+**[Download the 1.8.0 VSIX](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/TeamAgent-Studio-1.8.0.vsix)** · [Offline ZIP](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/TeamAgent-Studio-1.8.0-offline.zip) · [SHA-256 checksums](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/download/v1.8.0/SHA256SUMS.txt) · [中文说明](README.md)
 
 ![A pinned team session, a pending request in another session, and a roster of subagents](assets/crew.png)
 
@@ -14,7 +16,7 @@ A Windows VS Code extension for following Kilo's multi-agent work. Pin a team se
 2. When current jobs finish, reload the window and open your project folder. Select **协作舱** in the status bar. For a new project, select **配置团队** to choose lead, visual and reviewer routes and their reasoning settings.
 3. Select **Teamagent** in a new Kilo session and describe your task. Use **查看会话** to pin a particular task or return to automatic following.
 
-After reloading, the editor tab shows **协作舱 · v1.7.0 · project name**. Stock templates migrate automatically; customized files get a comparison copy. [Quick start](docs/quickstart.md)
+After reloading, the editor tab shows **协作舱 · v1.8.0 · project name**. Stock templates migrate automatically; customized files get a comparison copy. [Quick start](docs/quickstart.md)
 
 ## Desktop companion
 
@@ -37,4 +39,4 @@ Open the relevant session when a teammate needs approval or an answer. Select **
 
 The extension registers a verified per-user Kilo plugin for explicitly enrolled local workspaces and reads session status over loopback. Kilo manages credentials and model requests. File hashing runs locally. The VSIX installs offline, while running model-backed tasks requires access to your configured provider.
 
-Run `python src/build.py` with Python 3.11 or later to produce the VSIX, offline ZIP and checksums in `dist/`. The 1.7.0 Windows runtime was exercised with VS Code 1.132.0, Kilo 7.8.32 and synthetic local model endpoints. [Test instructions](docs/testing.md) · [MIT license](LICENSE)
+Run `python src/build.py` with Python 3.11 or later to produce the VSIX, offline ZIP and checksums in `dist/`. The 1.8.0 Windows runtime was exercised with VS Code 1.132.0, Kilo 7.8.32 and synthetic local model endpoints. [Test instructions](docs/testing.md) · [MIT license](LICENSE)

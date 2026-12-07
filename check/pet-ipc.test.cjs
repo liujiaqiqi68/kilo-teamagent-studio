@@ -1,7 +1,7 @@
 "use strict";
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),{EventEmitter}=require("node:events");
 const sourceRoot=path.join(__dirname,"..","extension");
-function fixture(){
+function fixture(options={}){
  const children=[],events=[];let tail="",time=1000;
  function spawn(){
   const c=new EventEmitter();c.stdin=new EventEmitter();c.stdout=new EventEmitter();c.stdin.writable=true;c.stdin.destroyed=false;
@@ -9,7 +9,7 @@ function fixture(){
  }
  const shell={exports:{}},actual=require(path.join(sourceRoot,"fish-state.cjs"));
  vm.runInNewContext(fs.readFileSync(path.join(sourceRoot,"desktop-pet.cjs"),"utf8"),{module:shell,require:n=>n==="node:child_process"?{spawn}:n==="./fish-state.cjs"?actual:require(n),process,Date:{now:()=>time},setTimeout,clearTimeout,setInterval,clearInterval});
- const pet=shell.exports.desktopPet(".",{state:(...x)=>events.push(["state",...x]),failure:v=>events.push(["failure",v]),command:(...x)=>events.push(["command",...x])});
+ const pet=shell.exports.desktopPet(".",{state:(...x)=>events.push(["state",...x]),failure:v=>events.push(["failure",v]),command:(...x)=>events.push(["command",...x]),...options});
  return {pet,children,events,packet:()=>JSON.parse(tail),advance:n=>{time+=n;}};
 }
 function live(root,id){
@@ -108,4 +108,28 @@ test("the observed route preserves every legal byte up to the Kilo limit",()=>{
   assert.equal(observed("public",a).length,320);
   assert.notEqual(observed("public",a),observed("public",b));
   assert.equal(observed("public",a+"C"),"");
+});
+test("explicit gestures survive quiet and approval and heartbeats do not replay them",()=>{
+  const f=fixture();assert.equal(f.pet.perform("jump"),false);f.pet.start();
+  const c=f.children[0];c.stdout.emit("data","ready\n");assert.equal(f.packet().jump,0);
+  f.pet.setQuiet(true);f.pet.accept(live("ses_root_a","ses_child_a"),"");
+  for(const [i,action] of ["jump","dance","wave","jump"].entries()){
+    assert.equal(f.pet.perform(action),true);assert.equal(f.packet().jump,i+1);
+    assert.equal(f.packet().action,action);assert.equal(f.packet().quiet,true);
+    assert.equal(f.packet().kind,"ask");
+  }
+  assert.equal(f.pet.perform("bad"),false);
+  f.pet.accept(live("ses_root_a","ses_child_a"),"");assert.equal(f.packet().jump,4);
+  f.pet.close();assert.equal(f.pet.perform("wave"),false);c.exitCode=0;c.emit("exit",0);
+});
+test("drag anchors are validated and restored at the next native startup",()=>{
+  let saved={left:-420,top:750};let writes=0;
+  const f=fixture({position:()=>saved,savePosition:v=>{saved={...v};writes++}});
+  f.pet.start();let c=f.children[0];c.stdout.emit("data","ready\n");
+  assert.equal(f.packet().left,-420);
+  c.stdout.emit("data","position:20,999999\nposition:NaN,13\nposition:1,");
+  c.stdout.emit("data","88\n");assert.equal(writes,1);assert.deepEqual(saved,{left:1,top:88});
+  f.pet.close();c.exitCode=0;c.emit("exit",0);f.pet.start();c=f.children[1];c.stdout.emit("data","ready\n");
+  assert.equal(f.packet().top,88);assert.equal(f.packet().jump,0);
+  f.pet.close();c.exitCode=0;c.emit("exit",0);
 });

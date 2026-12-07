@@ -45,7 +45,7 @@ tr.marked{background:#dcebd6}tr.marked td:first-child{font-weight:800;border-lef
 #cornerPortal .pet.lead{position:fixed;inset:auto 12px 12px auto;z-index:12;background:transparent;width:108px;max-width:calc(100vw - 24px)}
 #cornerPortal .pet.lead span{border-radius:5px;background:#fff9e9;padding:3px}
 #cornerPortal .pet.lead:is(:hover,:focus-visible) #cornerHint{display:block;position:absolute;right:0;bottom:100%;width:max-content;max-width:min(215px,80vw);overflow-wrap:anywhere;white-space:normal;background:#fff9e9;color:#214747;padding:7px;border:1px solid #819b8e;border-radius:7px;font-size:12px;line-height:1.4}
-body:has(#tank.celebrate) #cornerPortal canvas{animation:dance 1.35s ease-in-out 1}
+#demoFx{position:absolute;pointer-events:none;inset:auto 0 11% 0;height:78%;background-repeat:no-repeat}#cornerPortal .pet{touch-action:none;user-select:none;cursor:grab}#cornerPortal .pet:active{cursor:grabbing}.pet.lead canvas{transform-origin:50% 86%}
 @media print{#cornerPortal{display:none!important}}
 #wardrobe{grid-column:1/-1}#wardrobe input,#wardrobe select{font:inherit;background:#fffdf5;color:#183f41;border:1px solid #89a298;border-radius:7px;padding:4px;max-width:170px}#wardrobe p{margin:6px 0}
 @media(max-width:720px){.pet.lead canvas{width:98px}.pets{bottom:12%}}
@@ -59,9 +59,9 @@ body:has(#tank.celebrate) #cornerPortal canvas{animation:dance 1.35s ease-in-out
 <div class="surface"></div><i class="reed one"></i><i class="reed two"></i><i class="water"></i>
 <div class="bubble"><small id="speaker">阿澜 · 主控</small><p id="speech">我在这儿。今天的账，我们一起捋。</p></div>
 <div class="pets">
-<button class="pet lead" data-pet="lead" aria-label="和主代理打招呼" aria-describedby="cornerHint"><canvas width="224" height="256"></canvas><span id="demoName">主代理</span><small id="cornerHint">悬停看状态</small></button>
+<button class="pet lead" data-pet="lead" aria-label="和主代理打招呼" aria-describedby="cornerHint"><canvas width="224" height="256"></canvas><i id="demoFx" hidden aria-hidden="true"></i><span id="demoName">主代理</span><small id="cornerHint">悬停看状态</small></button>
 </div>
-<div class="tank-foot"><span id="waterLine">小队在这里</span><button id="dance">跳一下</button></div>
+<div class="tank-foot"><span id="waterLine">小队在这里</span><div><button id="dance">跳一下</button> <button id="sway">跳支舞</button></div></div>
 </section>
 <section class="task" aria-labelledby="title">
 <div class="task-head"><small>周报截止日 · 12 月 4 日</small><span class="status" id="status">待开始</span></div>
@@ -84,6 +84,7 @@ body:has(#tank.celebrate) #cornerPortal canvas{animation:dance 1.35s ease-in-out
 <footer><button class="secondary" id="printReport">打印 / 存为 PDF</button></footer>
 </dialog>
 <img id="demoAtlas" alt="" hidden src="data:image/png;base64,/*__PET_ATLAS__*/">
+<img id="demoMotion" alt="" hidden src="data:image/png;base64,/*__PET_MOTION__*/"><img id="demoFxAtlas" alt="" hidden src="data:image/png;base64,/*__PET_FX__*/">
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
@@ -109,7 +110,7 @@ const tones = {
   error:['等待核查差异','保留了本次结果','两次核对不一致']
 };
 let phase='idle', scenario='regular', rule='internal', remembered=null, result=null, quiet=false;
-let timer=0, motionTimer=0;
+let timer=0;
 const say=(who,msg)=>{byId('speaker').textContent=who==='lead'?'主代理':'主代理转达 · '+names[who];byId('speech').textContent=msg;};
 function replyToTouch(who,msg){
   say(who,msg);byId('announce').textContent=byId('speaker').textContent+'。'+msg;
@@ -139,8 +140,38 @@ function drawFish(canvas, kind){
   if(kind==='reviewer'){px(edge,21,8,6,1);px(edge,21,9,1,4);px(edge,26,9,1,4);px(edge,22,13,4,1);px(edge,19,9,2,1);}
 }
 /*__PET_STATE__*/
+/*__PET_GESTURES__*/
 const {identity,familyNames}=TeamFish;
 const wardrobe=byId('demoModel'),customName=byId('customName'),demoAtlas=byId('demoAtlas'),petCanvas=document.querySelector('[data-pet="lead"] canvas');
+const gestures=petGestures(petCanvas,byId('demoMotion'),byId('demoFxAtlas'),byId('demoFx'));
+const leadButton=petCanvas.parentElement;
+let drag=null,blockClick=false,position=null;
+function placeLead(x,y){
+  const bounds=leadButton.getBoundingClientRect();
+  const clamp=(n,end)=>Math.max(0,Math.min(n,end));
+  position={x:clamp(x,innerWidth-bounds.width),y:clamp(y,innerHeight-bounds.height)};
+  leadButton.style.inset=position.y+"px auto auto "+position.x+"px";
+}
+leadButton.addEventListener('pointerdown',event=>{
+  if(leadButton.parentNode!==byId('cornerPortal')||event.button!==0||!event.isPrimary)return;
+  const r=leadButton.getBoundingClientRect();blockClick=false;
+  drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:r.left,top:r.top,moved:false};
+  leadButton.setPointerCapture(event.pointerId);
+});
+window.addEventListener('pointermove',event=>{
+  if(!drag||event.pointerId!==drag.id)return;
+  if(!(event.buttons&1)){drag=null;return;}
+  const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<5)return;
+  if(!drag.moved)gestures.play('drag');
+  drag.moved=true;placeLead(drag.left+dx,drag.top+dy);
+});
+for(const type of ['pointerup','pointercancel'])window.addEventListener(type,event=>{
+  if(!drag||drag.id!==event.pointerId)return;
+  blockClick=drag.moved;drag=null;
+});
+window.addEventListener('blur',()=>{drag=null;});
+window.addEventListener('resize',()=>{if(position&&leadButton.parentNode===byId('cornerPortal'))placeLead(position.x,position.y);});
 familyNames.forEach((name,i)=>byId('demoCharacter').add(new Option(i?name:'自动匹配',String(i))));
 function skinDemo(){
   byId('customField').hidden=wardrobe.value!=='custom';
@@ -159,6 +190,7 @@ new MutationObserver(skinDemo).observe(byId('status'),{childList:true,subtree:tr
 byId('cornerToggle').addEventListener('click',()=>{
  const portal=byId('cornerPortal'),button=petCanvas.parentElement,corner=button.parentElement!==portal;
  (corner?portal:document.querySelector('#tank .pets')).appendChild(button);
+ drag=null;blockClick=false;button.style.inset="";if(corner&&position)placeLead(position.x,position.y);
  byId('cornerToggle').setAttribute('aria-pressed',String(corner));byId('cornerToggle').textContent=corner?'移回工作台':'移到页面右下角';
 });
 
@@ -185,7 +217,7 @@ function addAction(label,fn,primary=false){
 }
 function state(next,status,title,explain,hint,who,speech){
   const lostFocus=byId('actions').contains(document.activeElement);
-  phase=next; byId('actions').replaceChildren();
+  phase=next;gestures.base(phase,quiet);byId('actions').replaceChildren();
   byId('status').textContent=status;byId('status').dataset.tone=['ask','held','error'].includes(next)?'ask':next==='done'?'done':'';
   byId('title').textContent=title;byId('explain').textContent=explain;byId('hint').textContent=hint;
   byId('tank').dataset.phase=next==='read'?'work':next;byId('waterLine').textContent=status;lastUpdate={who,speech};showUpdate();
@@ -198,8 +230,7 @@ function state(next,status,title,explain,hint,who,speech){
 }
 function celebrate(){
   if(quiet||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  const t=byId('tank');clearTimeout(motionTimer);t.classList.remove('celebrate');void t.offsetWidth;t.classList.add('celebrate');
-  motionTimer=setTimeout(()=>t.classList.remove('celebrate'),1650);
+  gestures.play("dance");
 }
 function finish(){
   const entries=overdue(rule);
@@ -230,7 +261,7 @@ function read(){
   timer=setTimeout(afterRead,850);
 }
 function begin(which){
-  clearTimeout(timer);clearTimeout(motionTimer);byId('tank').classList.remove('celebrate');scenario=which;result=null;
+  clearTimeout(timer);scenario=which;result=null;
   document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.case===which)));
   if(which==='locked'){
     state('retry','正在重试','示例台账被占用','小橘先自己再读一次。','仍被占用时会保留任务，等文件恢复。','worker','台账还在忙，我再轻敲一次门。');
@@ -267,30 +298,21 @@ function openReport(){
 }
 byId('quiet').addEventListener('click',()=>{
   quiet=!quiet;document.body.classList.toggle('still',quiet);byId('quiet').setAttribute('aria-pressed',String(quiet));
-  if(quiet)clearGestures();
+  gestures.base(phase,quiet);
   showUpdate();
   byId('quiet').textContent=quiet?'安静模式 · 已开':'安静模式';byId('announce').textContent=quiet?'已收起动作，任务和待决定事项照常显示。':'已关闭安静模式，角色动作遵循系统动态偏好。';
 });
-byId('dance').addEventListener('click',()=>{
-  if(quiet||matchMedia('(prefers-reduced-motion: reduce)').matches){replyToTouch('lead','陪你碰个鳍。咱们安安静静地庆祝。');return;}
-  replyToTouch('lead','来，和小队碰个鳍！');celebrate();
-});
+byId('dance').addEventListener('click',()=>{replyToTouch('lead','跳起来啦！');gestures.play('jump');});
+byId('sway').addEventListener('click',()=>{replyToTouch('lead','陪你跳一支舞。');gestures.play('dance');});
 for(const p of document.querySelectorAll('[data-pet]')){
-  p.addEventListener('animationend',event=>{if(event.animationName==='dance')p.classList.remove('patted');});
-  p.addEventListener('click',()=>{
+  p.addEventListener('click',event=>{
+    if(blockClick&&event.detail){blockClick=false;return;}
     const k=p.dataset.pet, i=Object.keys(names).indexOf(k);
     if(phase==='idle')replyToTouch(k,{lead:'碰个鳍。你先忙，我在旁边。',worker:'我负责看台账。跟进了两次的，我会合起来。',reviewer:'喊我点点就好。每个数，我都替你找出处。'}[k]);
     else replyToTouch(k,tones[phase][i]+'。');
-    if(!quiet&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-      p.classList.remove('patted');void p.offsetWidth;p.classList.add('patted');
-    }
+    gestures.play('wave');
   });
 }
-function clearGestures(){
-  clearTimeout(motionTimer);byId('tank').classList.remove('celebrate');
-  for(const p of document.querySelectorAll('.pet.patted'))p.classList.remove('patted');
-}
-matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{if(e.matches)clearGestures();});
 document.querySelectorAll('[data-case]').forEach(b=>b.addEventListener('click',()=>{begin(b.dataset.case);focusTask();}));
 byId('forget').addEventListener('click',()=>{remembered=null;byId('forget').hidden=true;document.querySelector('[data-case="choice"]').focus();byId('announce').textContent='本页记住的口径已清除。';});
 byId('closeReport').addEventListener('click',()=>byId('report').close());

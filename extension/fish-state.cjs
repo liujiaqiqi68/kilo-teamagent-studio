@@ -1,6 +1,38 @@
 "use strict";
 const TeamFish = (() => {
 
+// These are notification times, not limits on retention of the real session/ledger outcome.
+const alertWindowMs = 90000;
+function recentIssues(s, children, includeSeen=false) {
+  if (s?.connection !== "ready" || !s.root?.id || !Number.isFinite(s.at)) return [];
+  const seen = new Set(!includeSeen && Array.isArray(s.petSeen) ? s.petSeen : []), alerts = [];
+  function add(type, id, state, stamp, identity, source) {
+    if (!Number.isSafeInteger(stamp) || stamp <= 0 || stamp > s.at + 5000 || s.at - stamp >= alertWindowMs) return;
+    // The SDK can append a different completion time to an already reported assistant error.
+    // A genuine message ID names that same turn across polls, reconnects and late completion.
+    const stableTurn=type==="member"&&typeof identity==="string"&&/^msg_[\w-]{1,120}$/.test(identity);
+    const eventAt=Number.isSafeInteger(source?.issueEventAt)&&source.issueEventAt>0?source.issueEventAt:0;
+    const eventKey=eventAt?JSON.stringify([s.root.id,type,id,"sdk",eventAt]):"";
+    const owner=typeof source?.issueUser==="string"&&/^msg_[\w-]{1,120}$/.test(source.issueUser)?
+      JSON.stringify([s.root.id,type,id,"owner",source.issueUser]):"";
+    const event=stableTurn?["turn",identity]:eventKey?["sdk",eventAt]:["time",state,stamp,identity||""];
+    const turnKey=stableTurn?JSON.stringify([s.root.id,type,id,...event]):"";
+    const key=stableTurn&&eventAt?JSON.stringify([s.root.id,type,id,...event,eventAt]):JSON.stringify([s.root.id,type,id,...event]);
+    if (!seen.has(key)) alerts.push({type,id,state,stamp,key,stableTurn,turnKey,eventAt,eventKey,owner,started:source?.issueStart,ended:source?.ended});
+  }
+  for (const row of [s.root, ...children]) {
+    if (row.state === "failed" || row.state === "incomplete")
+      add("member",row.id,row.state,row.issueAt || row.ended,row.issueTurn,row);
+  }
+  if (typeof s.workflow?.id === "string" && Array.isArray(s.workflow.tasks)) {
+    for (const t of s.workflow.tasks) {
+      if (t && ["failed","blocked","uncertain"].includes(t.state))
+        add("workflow",t.id,t.state,t.issueAt,s.workflow.id);
+    }
+  }
+  return alerts.sort((a,b) => b.stamp-a.stamp || a.key.localeCompare(b.key));
+}
+
 // All input comes from the current board after its session filter and child de-duplication.
 function fishReading(s, children) {
   const base = {kind:"wait", label:"等团队", speech:"我在这里。开一个 Teamagent 任务，我就跟着它走。", count:"", target:null, root:"", flow:"", observed:false};
@@ -18,14 +50,15 @@ function fishReading(s, children) {
   function read(kind,label,speech,target=team,observed=false) { return {...baseLive,kind,label,speech,target,observed:observed&&realFlow&&flow.state==="running"}; }
   const pending = rows.find(x=>x.state==="approval") || rows.find(x=>x.state==="question");
   if (pending) return read("ask",pending.state==="approval"?"等你批准":"等你答复","这一步要你决定。点开定位会话，再回 Kilo 处理。",member(pending.id));
-  const failure = rows.find(x=>x.state==="failed" || x.state==="incomplete");
-  if (failure) return read("issue","有记录需核对","这里有错误或未完成记录。点开这条，再看后续有没有修复。",member(failure.id));
-  if (realFlow && (["blocked","uncertain"].includes(flow.state) || tasks.some(x=>x && ["failed","blocked","uncertain"].includes(x.state)))) {
-    return read("issue","工作流需核对","有一项尚未通过。打开验收记录，看卡在了哪一步。",ledger);
+  const issue = recentIssues(s,children)[0];
+  if (issue) {
+    const isTask = issue.type === "member";
+    const pending=isTask&&issue.eventAt&&!issue.stableTurn;
+    return {...read("issue",pending?"收到错误事件":isTask?"新问题":"验收有新问题",pending?"Kilo 刚报告错误。对应的助手记录仍在更新。":"点开可看这次记录，也可点「收起这条提醒」。",isTask?member(issue.id):ledger),notice:issue.key,stableTurn:issue.stableTurn};
   }
   const retry = rows.find(x=>x.state==="retry");
   if (retry) return read("retry","正在重试","Kilo 正在重试。这项结果还没定。",member(retry.id),true);
-  if (rows.some(x=>!["busy","finished","idle","waiting"].includes(x.state))) return read("unknown","状态待核对","有一项状态暂时读不准，先看会话记录。");
+  if (rows.some(x=>!["busy","finished","idle","waiting","failed","incomplete"].includes(x.state))) return read("unknown","状态待核对","有一项状态暂时读不准，先看会话记录。");
   const reviewers = tasks.filter(x=>x?.agent==="teamagent-review");
   const finishedIds = new Set(children.filter(x=>x.state==="finished").map(x=>x.id));
   const audited = realFlow && s.compatibility?.status==="available" && flow.state==="passed" && flow.auditStatus==="复核通过" &&
@@ -38,7 +71,7 @@ function fishReading(s, children) {
   const review = children.find(x=>x.role==="review" && x.state==="busy");
   if (review) return read("review","正在复核","点点在核对交付。先等复核回执。",member(review.id),true);
   if (root.state==="busy" || running) return read("work","小队在忙",running?"小队正在分头工作。点开就能看谁在做什么。":"主控正在处理；收到子会话时这里会更新。",team,true);
-  if (root.state==="finished") return read("ended","会话已结束","这一轮会话已结束。完整的文件验收仍要看记录。",realFlow?ledger:team);
+  if (root.state==="finished" || root.state==="failed") return read("ended","会话已结束","这一轮会话的结果已保留。",realFlow?ledger:team);
   return read("idle","等待进展","盯着这儿就交给我。需要你决定时，我会举牌。");
 }
 
@@ -102,7 +135,7 @@ function dedup(s){
   }
   return [...ids.values()];
 }
-function navigationKey(v,avatar){return JSON.stringify([v.root,v.flow,v.kind,v.target?.type,v.target?.id,avatar.seed,avatar.index]);}
-return {read:fishReading,identity,oncePerFlow,dedup,navigationKey,familyNames};
+function navigationKey(v,avatar){return JSON.stringify([v.root,v.flow,v.kind,v.target?.type,v.target?.id,avatar.seed,avatar.index,v.notice]);}
+return {read:fishReading,identity,oncePerFlow,dedup,navigationKey,familyNames,recentIssues,alertWindowMs};
 })();
 if(typeof module==="object" && module.exports)module.exports=TeamFish;

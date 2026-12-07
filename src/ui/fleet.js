@@ -1,7 +1,13 @@
 "use strict";
 const stageNodes=new Map(),rosterNodes=new Map();
 const issueStates=new Set(["approval","question","failed","retry","incomplete"]);
-const severity={approval:-2,question:-1,failed:0,retry:1,incomplete:2,busy:3,waiting:4,idle:5,finished:6,unknown:7};
+const severity={approval:-2,question:-1,failed:0,retry:1,incomplete:2,busy:3,waiting:4,idle:5,finished:6,pastFailed:7,pastIncomplete:7,unknown:8};
+function fleetBucket(row){
+ const state=screenState(row);
+ if(issueStates.has(state))return "risk";
+ if(state==="pastFailed"||state==="pastIncomplete")return "history";
+ return state==="busy"?"active":state==="finished"?"done":"waiting";
+}
 let unitNumbers=new Map(),positions=[],forceIndividuals=false;
 function placeUnits(units,width){
  const count=units.length,small=width<450;
@@ -44,7 +50,7 @@ function displayFleet(s){
  let units=[lead],mode="逐人显示";
  const cohort=(key,arr,name,paintRole,groupState)=>{
     const u=from("group:"+key,paintRole,groupState,name,"group:"+key);
-    u.title=arr.length+" 个子会话 · 执行 "+arr.filter(x=>x.state==="busy").length+" · 完成 "+arr.filter(x=>x.state==="finished").length+" · 需关注 "+arr.filter(x=>issueStates.has(x.state)).length;
+    u.title=arr.length+" 个子会话 · 执行 "+arr.filter(x=>x.state==="busy").length+" · 完成 "+arr.filter(x=>x.state==="finished").length+" · 需关注 "+arr.filter(x=>issueStates.has(screenState(x))).length;
     return u
  };
  if(large&&!showAll&&roleSet.length<=8){
@@ -52,19 +58,16 @@ function displayFleet(s){
     for(const k of roleSet){const v=crewState[k];units.push(cohort(k,v.group,ROLE[k].name+" ×"+v.group.length,k,v.state))}
  }else if(large&&!showAll){
     mode="按状态分队";
-    const families=[
-      ["risk","需关注","review",u=>issueStates.has(u.state)],
-      ["active","执行中","web",u=>u.state==="busy"],
-      ["waiting","等待中","vision",u=>!issueStates.has(u.state)&&u.state!=="busy"&&u.state!=="finished"],
-      ["done","已完成","api",u=>u.state==="finished"]];
-    for(const [key,label,art,pred] of families){const subset=kids.filter(pred);
-       const representative=subset.slice().sort((a,b)=>(severity[a.state]??9)-(severity[b.state]??9))[0];
-       const u=cohort(key,subset,label+" ×"+subset.length,art,representative?.state||"idle");u.type="group";units.push(u)}
+    const families=[["risk","需关注","review"],["active","执行中","web"],["waiting","等待中","vision"],["done","已完成","api"],["history","历史记录","review"]];
+    for(const [key,label,art] of families){const subset=kids.filter(row=>fleetBucket(row)===key);
+       if(!subset.length)continue;
+       const representative=subset.slice().sort((a,b)=>(severity[screenState(a)]??9)-(severity[screenState(b)]??9))[0];
+       const u=cohort(key,subset,label+" ×"+subset.length,art,screenState(representative));u.type="group";units.push(u)}
  }else{
     if(large)mode="全员点名";
     for(const x of kids){const d=ROLE[x.role],multi=crewState[x.role].group.length>1;
       const name=(large||multi)?"#"+tagFor(x)+" "+d.name:d.name+" · "+d.pet;
-      const u=from(x.id,x.role,x.state,name,x.id,x.parent||rootId);u.title="#"+tagFor(x)+" "+d.name+" · "+childLabel(x);units.push(u)}
+      const u=from(x.id,x.role,screenState(x),name,x.id,x.parent||rootId);u.title="#"+tagFor(x)+" "+d.name+" · "+childLabel(x);units.push(u)}
     if(!large&&roleKeys.length<=8)for(const k of roleKeys){if(k!=="lead"&&!crewState[k].group.length)
       units.push(from("standby:"+k,k,crewState[k].state,ROLE[k].name+" · "+ROLE[k].pet,""))}
  }

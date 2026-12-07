@@ -71,10 +71,23 @@ function probe(client){
       uncertain.set(id,Date.now());
     }else unscoped=Date.now();
   }
-  function pendingError(id,completed){
-    const failedAt=errors.get(id);if(!failedAt)return false;
-    if(Number.isFinite(completed)&&completed>failedAt){errors.delete(id);return false}
-    return true;
+  function errorEvidence(id,info){
+    const event=errors.get(id);
+    if(!event)return {pending:false,at:0};
+    const validMsg=v=>typeof v==="string"&&/^msg_[\w-]{1,120}$/.test(v);
+    const started=Number(info.time?.created)||0,ended=Number(info.time?.completed)||0;
+    const user=info.role==="user"?info.id:info.parentID;
+    if(info.role==="user"&&validMsg(user)&&started&&started<=event.at&&!event.user&&!event.bound)event.user=user;
+    if(event.user&&validMsg(user)&&event.user!==user)return {pending:false,at:0};
+    const msg=info.role==="assistant"&&validMsg(info.id)?info.id:"";
+    const failure=info.error||info.finish==="error";
+    if(!event.bound&&failure&&msg&&(!event.user||event.user===user)&&
+       started>0&&started<=event.at&&(!ended||ended>=event.at)){
+      event.bound=msg;
+    }
+    if(event.bound)return {pending:false,at:event.bound===msg&&failure?event.at:0,linked:event.bound===msg&&!!failure};
+    if(started>event.at||ended>event.at)return {pending:false,at:0};
+    return {pending:true,at:event.at};
   }
   function knownTurn(state,reason,id,completed){
     const at=Math.max(unscoped,uncertain.get(id)||0);
@@ -89,7 +102,8 @@ function probe(client){
         const id=e.properties?.sessionID,time=e.properties?.timestamp;
         if(typeof id==="string"&&/^ses_[\w-]{8,120}$/.test(id)){
           if(errors.size>=256&&!errors.has(id))errors.delete(errors.keys().next().value);
-          errors.set(id,Number.isSafeInteger(time)&&time>0?time:Date.now());
+          const received=Date.now(),stamp=Number.isSafeInteger(time)&&time>0?Math.min(time,received):received;
+          if(!errors.has(id)||stamp>errors.get(id).at)errors.set(id,{at:stamp,user:"",bound:""});
         }else{add(invalidResponses,"session.error");mark(e)}
       }
       if(!sessionEvent.has(e.type)){add(unknownEvents,e.type);mark(e);return false}
@@ -103,7 +117,7 @@ function probe(client){
     if(!valid){add(invalidResponses,e.type);mark(e)}
     return !!valid;
   }
-  return {snapshot,response,knownTurn,pendingError,event,missingMethods,refreshVersion};
+  return {snapshot,response,knownTurn,errorEvidence,event,missingMethods,refreshVersion};
 }
 function requestTracker(client,local,run){
   const requests=new Map(),replies=new Map(),versions={approval:0,question:0};

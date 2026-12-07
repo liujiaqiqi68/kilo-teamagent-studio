@@ -9,7 +9,7 @@ const {prepareUserProfile,readUserProfile}=require("./profile-encoding.cjs");
 const {chooseEffort,describe,highest}=require("./effort-picker.cjs");
 const {sessionDesk}=require("./session-desk.cjs");
 const {desktopPet}=require("./desktop-pet.cjs");
-const {identity:petIdentity,familyNames}=require("./fish-state.cjs");
+const {identity:petIdentity,familyNames,read:readPet,dedup,recentIssues,alertWindowMs}=require("./fish-state.cjs");
 const {upgradeTeamTemplates,readTeamModels}=require("./template-upgrade.cjs");
 const {unregisterProject}=require("./trusted-runtime.cjs");
 const disabledKey=root=>"teamagent.disabled."+crypto.createHash("sha256").update(path.resolve(root).toLowerCase()).digest("hex");
@@ -130,11 +130,24 @@ async function openPanel(context,choose=""){
   const allowed=()=>vscode.workspace.isTrusted&&!vscode.env.remoteName&&process.platform==="win32";
   const desk=sessionDesk(root,context.workspaceState,entry,allowed);
   const fishKey=disabledKey(root)+".deskPet";
+  const seenPrefix=fishKey+".seen.";
+  function acknowledgedKey(notice){return seenPrefix+crypto.createHash("sha256").update(notice).digest("hex");}
+  function removeExpiredAcks(){
+    if(typeof context.workspaceState.keys!=="function")return;
+    for(const key of context.workspaceState.keys())
+      if(key.startsWith(seenPrefix)){
+        const until=context.workspaceState.get(key,0);
+        if(typeof until==="number"&&until<Date.now())savePet(key,undefined);
+      }
+  }
+  removeExpiredAcks();
   let fishEnabled=false,fishStarting=false,fishQuiet=context.workspaceState.get(fishKey+".quiet",false)===true,restorePet=true;
   function fishNotice(){if(!entry.closed)void panel.webview.postMessage({type:"fish-desktop",enabled:fishEnabled,busy:fishStarting,allowed:allowed(),quiet:fishQuiet});}
   function savePet(k,v){void Promise.resolve(context.workspaceState.update(k,v)).catch(()=>{});}
   function applyQuiet(v){fishQuiet=v===true;pet.setQuiet(fishQuiet);savePet(fishKey+".quiet",fishQuiet);fishNotice();}
   const pet=desktopPet(context.extensionPath,{
+    position(){return context.globalState.get("teamagent.petPosition",null);},
+    savePosition(point){void Promise.resolve(context.globalState.update("teamagent.petPosition",point)).catch(()=>{});},
     state(enabled,starting){fishEnabled=enabled;fishStarting=starting;fishNotice();if(enabled)savePet(fishKey,true);},
     command(verb,navigation){if(entry.closed||!allowed())return;
       if(verb==="hide"){savePet(fishKey,false);pet.close();return;}
@@ -169,11 +182,61 @@ async function openPanel(context,choose=""){
     const token=portraitKey(route);
     return {root:root.id,route,token,key:"teamagent.portrait.v1."+token};
   }
+  function addReadReceipts(s){
+    const issues=recentIssues(s,dedup(s),true);
+    const petSeen=issues.filter(e=>{
+      const key=acknowledgedKey(e.key),value=context.workspaceState.get(key,0);
+      if(value===true||typeof value==="number"&&value>Date.now())return true;
+      if(!e.stableTurn)return !!e.eventAt&&value?.at===e.eventAt;
+      const turnKey=acknowledgedKey(e.turnKey),prior=context.workspaceState.get(turnKey);
+      if(prior?.through>0&&(!e.eventAt||e.eventAt<=prior.through))return true;
+      // A session.error can be observed before an assistant message exists. Adopt its read
+      // receipt once, using the bridge's correlated event or (after an observer restart) the
+      // same parent/user + an error timestamp contained in this assistant's actual interval.
+      const slot=e.eventKey?acknowledgedKey(e.eventKey):e.owner&&context.workspaceState.get(acknowledgedKey(e.owner));
+      if(typeof slot!=="string"||!slot.startsWith(seenPrefix))return false;
+      const receipt=context.workspaceState.get(slot);
+      if(!receipt?.at||(receipt.bound&&receipt.bound!==turnKey))return false;
+      if(e.eventKey?receipt.at!==e.eventAt:!(e.started>0&&e.started<=receipt.at&&e.ended>=receipt.at))return false;
+      if(!receipt.bound)savePet(slot,{at:receipt.at,bound:turnKey});
+      savePet(turnKey,{through:Math.max(prior?.through||0,receipt.at)});
+      if(e.eventKey)savePet(key,true);
+      return true;
+    }).map(e=>e.key);
+    return {...s,petSeen};
+  }
+  async function acknowledge(request){
+    const s=entry.last?.snapshot,selection=desk.selection();
+    if(!allowed()||s?.mode!=="live"||s.connection!=="ready"||s.watch!==selection||!s.root?.id||
+       s.root.id!==request.root||(selection&&s.root.id!==selection)||Date.now()-lastPetReceipt>=18000)return;
+    const visible=readPet(s,dedup(s));
+    if(visible.kind!=="issue"||!visible.notice||request.notice!==visible.notice)return;
+    removeExpiredAcks();
+    // Separate keys also let simultaneous editor windows acknowledge different records safely.
+    // A late journal completion may arrive long past the transient notification window.
+    // Persist a content-free receipt for an acknowledged real turn. Legacy time-only receipts expire.
+    const item=recentIssues(s,dedup(s)).find(x=>x.key===visible.notice),key=acknowledgedKey(visible.notice);
+    if(!item)return;
+    if(item.stableTurn){
+      const turnKey=acknowledgedKey(item.turnKey),prior=context.workspaceState.get(turnKey);
+      await context.workspaceState.update(turnKey,{through:Math.max(prior?.through||0,item.eventAt||item.stamp)});
+      if(item.eventKey)await context.workspaceState.update(key,true);
+    }else if(item.eventKey){
+      await context.workspaceState.update(key,{at:item.eventAt,bound:""});
+      if(item.owner)await context.workspaceState.update(acknowledgedKey(item.owner),key);
+    }else await context.workspaceState.update(key,Date.now()+alertWindowMs+5000);
+    const latest=entry.last?.snapshot;
+    if(entry.closed||!allowed()||latest?.mode!=="live"||latest.connection!=="ready"||latest.root?.id!==s.root.id||
+       latest.watch!==desk.selection()||Date.now()-lastPetReceipt>=18000)return;
+    entry.last={...entry.last,snapshot:addReadReceipts(latest)};
+    pet.accept(entry.last,desk.selection(),lastPetReceipt);
+    void panel.webview.postMessage(entry.last);
+  }
   function deliver(msg){
     if(entry.closed)return;
     if(msg.type==="status"){
       const owner=selectedModel(msg.snapshot);
-      msg={...msg,snapshot:{...msg.snapshot,petOwner:owner?.token,petCharacter:owner?context.globalState.get(owner.key):undefined}};
+      msg={...msg,snapshot:{...addReadReceipts(msg.snapshot),petOwner:owner?.token,petCharacter:owner?context.globalState.get(owner.key):undefined}};
     }
     lastPetReceipt=Date.now();entry.last=msg;pet.accept(msg,desk.selection());void panel.webview.postMessage(msg);
   }
@@ -200,6 +263,11 @@ async function openPanel(context,choose=""){
   panel.onDidDispose(()=>{entry.closed=true;pet.dispose();panels.delete(root);if(entry.feed)void entry.feed.close()});
   panel.webview.onDidReceiveMessage(msg=>{
     if(entry.closed||!msg||typeof msg!=="object")return;
+    if(msg.type==="fish-perform"&&allowed()&&["jump","wave","dance"].includes(msg.action)){pet.perform(msg.action);return;}
+    if(msg.type==="fish-acknowledge"){
+      void acknowledge(msg).catch(()=>{if(!entry.closed)vscode.window.showWarningMessage("这条提醒未能收起，请重试。");});
+      return;
+    }
     if(msg.type==="fish-character-pick"){
       void chooseCharacter(msg).catch(()=>{if(!entry.closed)vscode.window.showWarningMessage("这次角色选择未能保存，可以再选一次。");});
       return;

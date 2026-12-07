@@ -49,6 +49,26 @@ const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
   assert.equal(s.root.state,"busy");assert.equal(s.root.ended,null);assert.equal(s.noDispatch,false);
   now+=300;s=await change(()=>{state="idle";rootSession.time.updated=now;messages=[assistant("teamagent","error",now)]});
   assert.equal(s.root.state,"failed");assert.equal(s.root.ended,now);assert.equal(s.noDispatch,false);
+  // The time a model fails can be minutes after it started, while time.completed is still absent.
+  const eventAt=Date.now();const startedAt=eventAt-180000;
+  const fault=stamp=>({type:"session.error",properties:{sessionID:id,timestamp:stamp,error:{name:"fixture"}}});
+  s=await change(()=>{
+    rootSession.time.updated=eventAt;messages=[{info:{id:"msg_slow",role:"assistant",agent:"teamagent",time:{created:startedAt},error:{name:"fixture"}},parts:[]}];
+  },fault(eventAt));
+  assert.equal(s.root.state,"failed");assert.equal(s.root.issueAt,eventAt);assert.equal(s.root.issueTurn,"msg_slow");
+  assert.equal(require("../extension/fish-state.cjs").read(s,[]).kind,"issue");
+  s=await change(()=>{},fault(startedAt+1000));assert.equal(s.root.issueAt,eventAt);
+  s=await change(()=>{rootSession.time.updated=eventAt+5;messages=[{info:{id:"msg_next",role:"assistant",agent:"teamagent",time:{created:eventAt+5}},parts:[]}];});
+  assert.equal(s.root.state,"waiting");assert(!s.root.issueAt);
+  s=await change(()=>{},fault(startedAt+1000));assert.equal(s.root.state,"waiting");
+  const late=Date.now(),owner="msg_user_fixture",event=stamp=>({type:"session.error",properties:{sessionID:id,timestamp:stamp}});
+  s=await change(()=>{rootSession.time.updated=late;messages=[{info:{id:owner,role:"user",agent:"teamagent",time:{created:late-4000}},parts:[]}];},event(late));
+  assert.equal(s.root.state,"incomplete");assert.equal(s.root.issueEventAt,late);assert.equal(s.root.issueUser,owner);assert.equal(s.root.issueTurn,"");
+  s=await change(()=>{messages=[{info:{id:"msg_failed_fixture",parentID:owner,role:"assistant",agent:"teamagent",error:true,finish:"error",time:{created:late-3800,completed:late+10}},parts:[]}];});
+  assert.equal(s.root.state,"failed");assert.equal(s.root.issueEventAt,late);assert.equal(s.root.issueTurn,"msg_failed_fixture");assert.equal(s.root.issueUser,owner);
+  s=await change(()=>{messages=[{info:{id:"msg_follow_fixture",parentID:owner,role:"assistant",agent:"teamagent",error:true,finish:"error",time:{created:late+15,completed:late+30}},parts:[]}];});
+  assert.equal(s.root.issueTurn,"msg_follow_fixture");assert.equal(s.root.issueEventAt,0);
+  now=Date.now();
   // A new observer attaches after requests already exist. Reset selection as a real operator can.
   await stop();feed.select(id);last=null;
   now+=100;rootSession.time.updated=now;messages=[assistant("teamagent","stop",now)];children=[child];
@@ -68,7 +88,7 @@ const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
   finish({data:[{id:"race",sessionID:kid}]});await scan;assert.equal(racing.requests.size,0);
   const limited=requestTracker({},root,f=>f(undefined));await limited.refresh();assert.deepEqual(limited.coverage(),{approval:"events-only",question:"events-only"});
   const result={status:"PASS",invalidOrForeignChildNeverMeansZero:true,malformedTreeShapes:invalid.length,subsequentValidTreeRecovers:true,
-   errorAfterSuccessBlocksOldCompletion:true,newNativeStopRecovers:true,newUserTurnDoesNotInheritOldFailure:true,terminalFinishErrorWithoutErrorObjectFails:true,
+   errorAfterSuccessBlocksOldCompletion:true,newNativeStopRecovers:true,newUserTurnDoesNotInheritOldFailure:true,terminalFinishErrorWithoutErrorObjectFails:true,longTurnUsesActualErrorTime:true,outOfOrderErrorsDoNotRegressOrRevive:true,provisionalUserEventAttachedOnceToRealAssistant:true,
    startupPendingQuestionAndPermissionRebuilt:true,repliedOneRetainsOther:true,crossProjectRequestsIgnored:true,stalePendingResponseDoesNotResurrectReply:true,missingOptionalListReportsEventOnly:true};
   const out=path.join(lab.evidence(),"observer-boundaries.json");await fs.mkdir(path.dirname(out),{recursive:true});await fs.writeFile(out,JSON.stringify(result,null,2)+"\n");
   console.log("Observer boundaries PASS",out);

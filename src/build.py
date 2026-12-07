@@ -35,6 +35,17 @@ def main():
     if len(portraits) > 32 * 1024 * 1024 or portraits[:8] != bytes.fromhex("89504e470d0a1a0a") or len(portraits) < 24 or portraits[12:16] != b"IHDR" or struct.unpack(">II",portraits[16:24]) != (4704,256):
         raise ValueError("Expected a 4704 by 256 PNG atlas under 32 MiB")
     encoded_atlas = base64.b64encode(portraits).decode("ascii")
+    effects = {name:(ROOT/"assets"/("pet-"+name+".png")).read_bytes() for name in ("fx","motion","balloon")}
+    def embed_effects(page):
+        marker = "/*__PET_GESTURES__*/"
+        if page.count(marker) != 1:
+            raise ValueError("Expected one shared pet gesture script per page")
+        page = page.replace(marker, (ROOT/"src/ui/pet-gesture.js").read_text(encoding="utf-8"))
+        for name, data in effects.items():
+            marker = "/*__PET_" + name.upper() + "__*/"
+            if marker in page:
+                page = page.replace(marker, base64.b64encode(data).decode("ascii"))
+        return page
     src = ROOT / "src" / "ui"
     html = (src / "layout.html").read_text(encoding="utf-8")
     for marker, name in (("FISH_MARKUP", "fish.html"), ("FISH_STYLE", "fish.css"), ("FISH_SCRIPT", "fish.js")):
@@ -47,7 +58,7 @@ def main():
     for marker, name in (("STYLE","style.css"), ("ART","art.js"), ("FLEET","fleet.js"), ("APP","room.js")):
         html = html.replace("/*__" + marker + "__*/", (src / name).read_text(encoding="utf-8"))
     assert "acquireVsCodeApi()" in html and "fetch(" not in html
-    board = html.encode("utf-8")
+    board = embed_effects(html).encode("utf-8")
     if not args.custom_portraits:
         (EXT / "board.html").write_bytes(board)
     demo = (src/"companion-demo.html").read_text(encoding="utf-8")
@@ -55,6 +66,7 @@ def main():
         if demo.count(token) != 1:
             raise ValueError(f"Missing or duplicate demo placeholder: {token}")
         demo = demo.replace(token, value)
+    demo = embed_effects(demo)
     (dest/"TeamAgent-Companion.html").write_bytes(demo.encode("utf-8"))
     pkg = json.loads((EXT / "package.json").read_bytes())
     version = pkg["version"]
@@ -91,6 +103,8 @@ def main():
         files["extension/starter/" + f.name] = f.read_bytes()
     for extra in ("desktop-pet.cjs","fish-state.cjs","desktop/TeamAgent-Pet.exe","desktop/portraits.png"):
         files["extension/"+extra]=portraits if extra=="desktop/portraits.png" else (EXT/extra).read_bytes()
+    for name, data in effects.items():
+        files["extension/desktop/pet-"+name+".png"] = data
     vsix = dest / f"TeamAgent-Studio-{version}.vsix"
     archive(vsix, files)
     vsix_bytes = vsix.read_bytes()

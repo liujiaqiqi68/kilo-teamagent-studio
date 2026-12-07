@@ -8,6 +8,8 @@ function desktopPet(base,handlers){
   let child=null,ready=false,stopping=false,restart=null,interval=null,quiet=false,view=read(null,[]),avatar=identity("");
   let busy=false,pending=null,lastSent="",lastSeen=0,cheers=0,disposed=false;
   let rewardFor=oncePerFlow(),navigation="",revision=0;
+  let gesture=0,action="jump",position=null;
+  const coordinate=v=>Number.isSafeInteger(v)&&Math.abs(v)<=100000;
   function expire(){
     if(!lastSeen||Date.now()-lastSeen<18000||view.kind==="offline"||view.kind==="stale")return false;
     view={...read(null,[]),kind:"stale",label:"状态待刷新",speech:"等协作舱发回新进度。"};acceptedRoute="";avatar=identity("");rewardFor(view);return true;
@@ -17,7 +19,7 @@ function desktopPet(base,handlers){
     expire();
     const key=navigationKey(view,avatar);
     if(key!==navigation){navigation=key;revision=revision>=2147483646?1:revision+1;}
-    const message=JSON.stringify({version:1,rev:revision,index:avatar.index,seed:avatar.seed,model:avatar.name,kind:view.kind,label:view.label,speech:view.speech,quiet,cheer:cheers})+"\n";
+    const message=JSON.stringify({version:1,rev:revision,index:avatar.index,seed:avatar.seed,model:avatar.name,kind:view.kind,label:view.label,speech:view.speech,quiet,cheer:cheers,jump:gesture,action,...position})+"\n";
     if(busy){pending=message;return;}
     if(!force&&message===lastSent)return;
     pending=null;lastSent=message;
@@ -32,6 +34,9 @@ function desktopPet(base,handlers){
   }
   function start(retrying=false){
     if(disposed||child||restart)return;
+    gesture=0;action="jump";
+    const saved=handlers.position?.();
+    position=saved&&coordinate(saved.left)&&coordinate(saved.top)?{left:saved.left,top:saved.top}:null;
     const env={};
     for(const key of ["SystemRoot","WINDIR","TEMP","TMP","TMPDIR","USERPROFILE","LOCALAPPDATA","APPDATA","SystemDrive"]){
       if(process.env[key])env[key]=process.env[key];
@@ -62,11 +67,22 @@ function desktopPet(base,handlers){
           const currentKey=navigationKey(view,avatar);
           const matched=Number(verb.slice(5))===revision&&navigation===currentKey&&view.target;
           handlers.command("open",matched?currentKey:null);
+        }else if(ready&&verb.startsWith("position:")){
+          const match=/^position:(-?\d{1,6}),(-?\d{1,6})$/.exec(verb);
+          if(!match)continue;
+          const left=Number(match[1]),top=Number(match[2]);
+          if(coordinate(left)&&coordinate(top)){
+            position={left,top};handlers.savePosition?.(position);
+          }
         }else if(ready&&["show","quiet","normal","hide"].includes(verb))handlers.command(verb);
       }
     });
   }
   return {start,close,isOn:()=>!!child||!!restart,setQuiet(v){quiet=v===true;write();},
+    perform(next){
+      if(!ready||stopping||!["jump","dance","wave"].includes(next))return false;
+      action=next;gesture=gesture>=2147483646?1:gesture+1;write(true);return true;
+    },
     switching(){lastSeen=Date.now();view={...read(null,[]),kind:"switch",label:"切换会话",speech:"等所选会话的第一条回执。"};acceptedRoute="";avatar=identity("");rewardFor(view);write();},
     accept(msg,selection,observedAt=Date.now()){
       if(msg?.type==="status"){

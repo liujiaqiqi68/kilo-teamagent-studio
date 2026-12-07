@@ -3,7 +3,7 @@
 /*__FISH_STYLE__*/</style></head>
 <body>
 <header class="top"><div class="topInner"><div class="identity"><span class="mark" aria-hidden="true"><i></i></span>TeamAgent<span class="word">协作舱</span></div><div class="topRight"><button id="myModels" hidden>我的模型</button><button id="myEffort" hidden>我的档位</button><span id="source" class="source">读取中</span><button id="setupTeam" hidden>配置团队</button><button id="reloadHost" hidden>重载窗口</button></div></div></header>
-<main><div class="intro"><div><div class="kicker"><b></b> 团队任务</div><h1 id="project">等待任务</h1><p id="caption">正在准备协作舱…</p></div><div class="metrics" aria-label="计划与实际派单"><div><strong id="planned">—</strong><span>计划</span></div><div><strong id="observed">—</strong><span>实派</span></div><div><strong id="done">—</strong><span>已结束</span></div><div><strong id="failed">—</strong><span>失败</span></div></div></div>
+<main><div class="intro"><div><div class="kicker"><b></b> 团队任务</div><h1 id="project">等待任务</h1><p id="caption">正在准备协作舱…</p></div><div class="metrics" aria-label="计划与实际派单"><div><strong id="planned">—</strong><span>计划</span></div><div><strong id="observed">—</strong><span>实派</span></div><div><strong id="done">—</strong><span>已结束</span></div><div><button id="failedRecords" title="查看子会话的失败记录"><strong id="failed">—</strong><span>失败记录</span></button></div></div></div>
 <div class="countFoot"><span id="planSource"></span><span>执行中 <b id="working">—</b> · 已见峰值 <b id="peak">—</b></span><span>已结束含失败，按实际子会话去重。</span></div>
 /*__FISH_MARKUP__*/
 <p id="noDispatch" class="noDispatch" role="status" hidden><strong>未派单／单人完成</strong> <span id="noDispatchDetail"></span></p>
@@ -30,5 +30,6 @@
 </div><div class="decisionFoot"><button id="decisionCancel" type="button">取消</button><button id="decisionSave" type="submit">核对并登记</button></div>
 </form></dialog>
 <script nonce="__SCRIPT_NONCE__">/*__ART__*/</script><script nonce="__SCRIPT_NONCE__">/*__FLEET__*/</script><script nonce="__SCRIPT_NONCE__">/*__PET_STATE__*/
+/*__PET_GESTURES__*/
 /*__FISH_SCRIPT__*/</script><script nonce="__SCRIPT_NONCE__">/*__APP__*/</script></body></html>
 

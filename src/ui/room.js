@@ -1,5 +1,5 @@
 "use strict";
-const captions={approval:"等你批准",question:"等你答复",busy:"执行中",finished:"已完成",failed:"遇到错误",retry:"重试中",incomplete:"待核对",waiting:"等待中",idle:"待派单",unknown:"待连接"};
+const captions={approval:"等你批准",question:"等你答复",busy:"执行中",finished:"已完成",failed:"遇到错误",retry:"重试中",incomplete:"待核对",pastFailed:"历史失败",pastIncomplete:"历史未完成",waiting:"等待中",idle:"待派单",unknown:"待连接"};
 const api=acquireVsCodeApi();
 const fish=createFishCompanion(api,
   member=>openDetails(member?{kind:"member",key:member,title:"需要关注的会话"}:null),
@@ -9,13 +9,23 @@ const fish=createFishCompanion(api,
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 let current=null,crewState={},sceneDirty=true,lastPainting=-1;
 let followedSession="",sampledPeak=0,lastGood=null,detailFilter=null;
+let alertRows=new Set();
+function screenState(row){
+ if(!alertRows.has(row.id)){
+   if(row.state==="failed")return "pastFailed";
+   if(row.state==="incomplete")return "pastIncomplete";
+ }
+ return row.state;
+}
 function element(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n}
 function clockText(t){return new Date(t).toLocaleTimeString("zh-CN",{hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit"})}
 function roleView(key,s){
  const group=key==="lead"?(s.root?[s.root]:[]):s.children.filter(x=>x.role===key);
  const rank=severity;
- const ordered=group.slice().sort((a,b)=>(rank[a.state]??5)-(rank[b.state]??5)||(b.ended||b.started||0)-(a.ended||a.started||0));
- const item=ordered[0],state=item?.state||(s.connection==="offline"?"unknown":"idle");
+ const ordered=group.slice().sort((a,b)=>(rank[screenState(a)]??5)-(rank[screenState(b)]??5)||(b.ended||b.started||0)-(a.ended||a.started||0));
+ const item=ordered[0];
+ let state=item?screenState(item):(s.connection==="offline"?"unknown":"idle");
+ if(state==="finished"&&group.some(x=>screenState(x)==="pastFailed"))state="pastFailed";
  const active=group.filter(x=>x.state==="busy"||x.state==="retry").length,done=group.filter(x=>x.state==="finished").length;
  return {state,group,active,done,item};
 }
@@ -151,6 +161,7 @@ function deskView(s){
 }
 selectRoot.onchange=()=>{
  fish.switching();
+ byId("failedRecords").disabled=true;
  pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;decisionButton.disabled=true;exportButton.disabled=true;closeDecision();
  byId("workflow").hidden=true;byId("noDispatch").hidden=true;byId("adapterWarning").hidden=true;
  for(const id of ["planned","observed","done","failed","working","peak"])byId(id).textContent="—";
@@ -170,6 +181,7 @@ function present(s){
    if(!observed.has(row.id)||(row.ended||0)>=(observed.get(row.id).ended||0))observed.set(row.id,row);
  }
  const list=[...observed.values()];s.children=list;
+ alertRows=new Set(TeamFish.recentIssues(s,list).filter(e=>e.type==="member").map(e=>e.id));
  if(pendingWatch!==null)fish.switching();else fish.update(s,list);
  const healthy=["ready","waiting","stale"].includes(s.connection),root=s.root;
  const source=byId("source");source.dataset.kind=s.connection;
@@ -187,15 +199,16 @@ function present(s){
  byId("working").textContent=healthy&&root?busyCount:"—";byId("peak").textContent=healthy&&root?sampledPeak:"—";
  const ended=list.filter(x=>x.state==="finished"||x.state==="failed").length,failed=list.filter(x=>x.state==="failed").length;
  byId("done").textContent=healthy&&root?ended:"—";byId("failed").textContent=healthy&&root?failed:"—";
+ byId("failedRecords").disabled=!healthy||!failed;
  const solo=byId("noDispatch");
  solo.hidden=!(s.noDispatch===true&&root?.state==="finished"&&!list.length&&["ready","stale"].includes(s.connection));
  if(!solo.hidden)byId("noDispatchDetail").textContent=(s.connection==="stale"?"上次采样":"本次采样")+"中主控已结束，实际子会话为零。";
  byId("bayStatus").textContent=root?(captions[root.state]||"状态待确认"):"等待信号";
  displayFleet(s);
- const flagged=(root?[root,...list]:list).filter(x=>issueStates.has(x.state)).sort((a,b)=>severity[a.state]-severity[b.state]);
+ const flagged=(root?[root,...list]:list).filter(x=>issueStates.has(screenState(x))).sort((a,b)=>severity[a.state]-severity[b.state]);
  const issue=flagged.length;
  byId("signalTitle").textContent=issue?"需要关注":"主控动态";
- byId("signal").textContent=issue?issue+" 个需关注 · "+flagged.slice(0,2).map(x=>(x.role==="lead"?"主控":"#"+tagFor(x)+" "+ROLE[x.role].name)+" "+captions[x.state]).join("，")+(flagged.some(x=>["approval","question"].includes(x.state))?"。请回 Kilo 对话处理。":""):!root?(s.hint||"等待团队会话"):root.state==="finished"?"主控已结束本轮，子任务状态见右侧。":root.state==="failed"?"主控返回错误，请在 Kilo 查看原因。":list.length?"已收到 "+list.length+" 个子会话，来自 "+new Set(list.map(x=>x.role)).size+" 个子岗位。":"主控已接单，正在等待第一个子会话。";
+ byId("signal").textContent=issue?issue+" 个需关注 · "+flagged.slice(0,2).map(x=>(x.role==="lead"?"主控":"#"+tagFor(x)+" "+ROLE[x.role].name)+" "+captions[x.state]).join("，")+(flagged.some(x=>["approval","question"].includes(x.state))?"。请回 Kilo 对话处理。":""):!root?(s.hint||"等待团队会话"):["finished","failed"].includes(root.state)?"主控已结束本轮，子任务状态见右侧。":list.length?"已收到 "+list.length+" 个子会话，来自 "+new Set(list.map(x=>x.role)).size+" 个子岗位。":"主控已接单，正在等待第一个子会话。";
  const events=[];for(const x of list){if(x.started)events.push({time:x.started,x,text:"已派单"});if(x.ended&&["finished","failed"].includes(x.state))events.push({time:x.ended,x,text:captions[x.state]})}
  events.sort((a,b)=>b.time-a.time);const el=byId("events");el.replaceChildren();
  for(const e of events.slice(0,3)){const li=element("li");li.style.setProperty("--t",ROLE[e.x.role]?.t||"#95b4cb");
@@ -212,7 +225,8 @@ function renderDetails(){
  byId("detailHeading").textContent=f?.title||"全部任务";
  if(f?.kind==="role")all=all.filter(x=>x.role===f.key);
  if(f?.kind==="member")all=all.filter(x=>x.id===f.key);
- if(f?.kind==="state")all=all.filter(x=>x.role!=="lead"&&(f.key==="risk"?issueStates.has(x.state):f.key==="active"?x.state==="busy":f.key==="done"?x.state==="finished":!issueStates.has(x.state)&&!["busy","finished"].includes(x.state)));
+ if(f?.kind==="failedRecords")all=all.filter(x=>x.id!==current.root.id&&x.state==="failed");
+ if(f?.kind==="state")all=all.filter(x=>x.role!=="lead"&&fleetBucket(x)===f.key);
  if(all.some(x=>x.state==="failed"))box.append(element("p","empty","红色保留本次调用的错误记录。请核对同一项任务的后续回执，确认是否已修复。"));
  if(!all.length&&f){box.append(element("p","empty","这个岗位暂时没有收到子任务。"));return}
  if(!all.length){box.append(element("p","empty","收到团队会话后，这里会列出各项任务。"));return}
@@ -222,6 +236,7 @@ function renderDetails(){
 }
 function openDetails(f=null){detailFilter=f;renderDetails();if(!byId("details").open)byId("details").showModal()}
 byId("all").onclick=()=>openDetails();
+byId("failedRecords").onclick=()=>openDetails({kind:"failedRecords",title:"子会话失败记录"});
 function inspectAvatar(target){
  const role=target.closest("[data-roster-role]")?.dataset.rosterRole;
  if(role)return openDetails({kind:"role",key:role,title:ROLE[role].name+" · "+ROLE[role].pet});

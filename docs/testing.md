@@ -19,7 +19,7 @@
 
 ```powershell
 python src/build.py
-Get-FileHash .\dist\TeamAgent-Studio-1.7.0.vsix -Algorithm SHA256
+Get-FileHash .\dist\TeamAgent-Studio-1.8.0.vsix -Algorithm SHA256
 ```
 
 预期的哈希见与当前构建一同交付的 SHA256SUMS.txt。
@@ -55,8 +55,8 @@ node check/narrow.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" --
 
 ```powershell
 py.exe -3 -B check/verify_release.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<7.8.25 kilo.exe>" "<7.8.32 kilo.exe>" "<TeamAgent 1.3.1 VSIX>"
-py.exe -3 -B check/workflow-native.py --kit ".\dist\TeamAgent-Studio-1.7.0-offline.zip" --kilo "<kilo.exe>" --out ".\evidence\workflow-native.json"
-py.exe -3 -B check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.5.0 VSIX>" ".\dist\TeamAgent-Studio-1.7.0.vsix"
+py.exe -3 -B check/workflow-native.py --kit ".\dist\TeamAgent-Studio-1.8.0-offline.zip" --kilo "<kilo.exe>" --out ".\evidence\workflow-native.json"
+py.exe -3 -B check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.5.0 VSIX>" ".\dist\TeamAgent-Studio-1.8.0.vsix"
 py.exe -3 -B check/multiruntime/verify-cases.py --source . --kilo "<7.8.32 kilo.exe>"
 ```
 

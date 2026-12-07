@@ -250,8 +250,8 @@ function summary(record) {
     deadline:record.deadline,context:record.context?{messageID:record.context.messageID,sha256:record.context.sha256,bytes:record.context.bytes}:null,
     ...(record.confirmation?{confirmation:{messageID:record.confirmation.messageID,sha256:record.confirmation.sha256,bytes:record.confirmation.bytes}}:{}),
     ...(priorAuditMissing(record)?{state:"blocked",legacyReviewUnverified:true}:{}),
-    tasks:record.rows.map(({id,state,childId,reason,evidence,route,variant,inputs,audit},i) =>
-      ({id,state,childId,reason,evidence,route,variant,inputs,audit,agent:record.plan.tasks[i].agent,
+    tasks:record.rows.map(({id,state,childId,reason,evidence,route,variant,inputs,audit,issueAt},i) =>
+      ({id,state,childId,reason,evidence,route,variant,inputs,audit,issueAt,agent:record.plan.tasks[i].agent,
         ...(priorAuditMissing(record)&&record.plan.tasks[i].agent==="teamagent-review"&&state==="passed"?{state:"blocked",reason:"1.5 原记录仅核验文件，需另开团队会话复核意见"}:{})}))};
 }
 async function lockRun(file) {
@@ -408,7 +408,19 @@ async function runWorkflow({root,session,plan,adapter,signal}) {
         rows:parsed.tasks.map(t=>({id:t.id,state:"queued"}))};
       persist(file,rec);
     }
-    const save=()=>persist(file,rec);
+    // Date the specific result change. Saving another row must never renew an old alert.
+    const issueIdentity=r=>["failed","blocked","uncertain"].includes(r.state)?JSON.stringify([r.state,r.childId,r.reason]):"";
+    const lastIssue=new Map(rec.rows.map(r=>[r.id,issueIdentity(r)]));
+    const save=()=>{
+      for(const row of rec.rows){
+        const issue=issueIdentity(row);
+        if(issue!==lastIssue.get(row.id)){
+          if(issue)row.issueAt=Date.now();else delete row.issueAt;
+          lastIssue.set(row.id,issue);
+        }
+      }
+      persist(file,rec);
+    };
     const rows=new Map(rec.rows.map(r=>[r.id,r]));
     for(const row of rec.rows)if(row.state==="checking"&&!row.dispatchKey)row.state="queued";
     confirmGates(rec,root);

@@ -34,11 +34,13 @@ function row(session,message,state,lead,capabilities){
   const info=message?.info||{}, time=info.time||{};
   const agent=lead?"teamagent":str(info.agent||session.agent||(/\(@([^\s()]+) subagent\)\s*$/.exec(session.title||"")||[])[1],100);
   const completed=Number.isFinite(time.completed)&&time.completed>0?time.completed:null;
+  const turnStart=Number.isSafeInteger(time.created)&&time.created>0?time.created:0;
+  const fault=capabilities.errorEvidence(session.id,info),eventAt=fault.at;
   let status="waiting";
   if(!capabilities.knownTurn(state,info.finish,session.id,completed))status="unknown";
   else if(info.error||(info.finish==="error"&&completed))status="failed";
   else if(state==="busy"||state==="retry")status=state;
-  else if(capabilities.pendingError(session.id,completed))status="incomplete";
+  else if(fault.pending)status="incomplete";
   else if(info.finish==="stop"&&completed)status="finished";
   else if(info.finish)status="incomplete";
   const tool=(message?.parts||[]).filter(v=>v.type==="tool").at(-1);
@@ -47,7 +49,10 @@ function row(session,message,state,lead,capabilities){
     state:status,model:reportedModelRoute(info.providerID,info.modelID),
     variant:str(info.variant,40),tool:str(tool?.tool,48),started:Number(session.time?.created)||0,
     updated:Math.max(Number(session.time?.updated)||0,Number(time.created)||0,Number(time.completed)||0),
-    ended:["failed","finished"].includes(status)&&completed?completed:null};
+    ended:["failed","finished"].includes(status)&&completed?completed:null,
+    ...(status==="failed"||status==="incomplete"?{issueAt:eventAt||completed||turnStart,issueEventAt:eventAt,
+      issueUser:!(fault.pending&&completed&&eventAt>completed)&&/^msg_[\w-]{1,120}$/.test((info.role==="user"?info.id:info.parentID)||"")?(info.role==="user"?info.id:info.parentID):"",issueStart:turnStart,
+      issueTurn:info.role==="assistant"&&(!fault.pending||fault.linked)&&/^msg_[\w-]{1,120}$/.test(info.id||"")?info.id:""}:{})};
 }
 async function configured(directory){
   const names=await fs.readdir(path.join(directory,".kilo","agents")).catch(()=>[]);
@@ -108,7 +113,7 @@ async function plugin({client,directory,teamAgentActive=async()=>true}){
       (user.time?.created===created&&user.id&&assist.parentID&&user.id!==assist.parentID));
     if(newerUser){
       sessionCache.delete(s.id);
-      return {info:{role:"user",agent:user.agent||s.agent||assist?.agent,time:{created:user.time?.created}},parts:[]};
+      return {info:{id:user.id,role:"user",agent:user.agent||s.agent||assist?.agent,time:{created:user.time?.created}},parts:[]};
     }
     if(active&&assist?.time?.completed&&stamp>assist.time.completed&&(assist.error||assist.finish==="error")){
       sessionCache.delete(s.id);
@@ -116,7 +121,7 @@ async function plugin({client,directory,teamAgentActive=async()=>true}){
     }
     // Keep only status fields, never message bodies, attachments, reasoning or tool inputs.
     let value=null;
-    if(item){const i=item.info;value={info:{role:i.role,agent:i.agent,time:{created:i.time?.created,completed:i.time?.completed},error:Boolean(i.error),finish:i.finish,modelID:i.modelID,providerID:i.providerID,variant:i.variant},parts:(item.parts||[]).filter(p=>p.type==="tool").slice(-1).map(p=>({type:"tool",tool:p.tool}))}}
+    if(item){const i=item.info;value={info:{id:i.id,parentID:i.parentID,role:i.role,agent:i.agent,time:{created:i.time?.created,completed:i.time?.completed},error:Boolean(i.error),finish:i.finish,modelID:i.modelID,providerID:i.providerID,variant:i.variant},parts:(item.parts||[]).filter(p=>p.type==="tool").slice(-1).map(p=>({type:"tool",tool:p.tool}))}}
     if(sessionCache.size>500)sessionCache.clear();
     if(value)sessionCache.set(s.id,{stamp,terminal:!!(item.info.time?.completed&&(item.info.finish==="stop"||item.info.finish==="error"||item.info.error)),value});
     return value;
