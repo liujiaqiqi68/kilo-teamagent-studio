@@ -131,11 +131,48 @@ async function openPanel(context,choose=""){
   const desk=sessionDesk(root,context.workspaceState,entry,allowed);
   const fishKey=disabledKey(root)+".deskPet";
   const seenPrefix=fishKey+".seen.";
-  function acknowledgedKey(notice){return seenPrefix+crypto.createHash("sha256").update(notice).digest("hex");}
-  function removeExpiredAcks(){
+  function originalKey(notice){return seenPrefix+crypto.createHash("sha256").update(notice).digest("hex");}
+  function acknowledgedKey(notice,binding=false){
+    // SDK events and assistant turns belong to the reporting session within
+    // this workspace. Keep display/click tokens scoped to the visible root.
+    if(notice?.startsWith("[")){
+      const fields=JSON.parse(notice);
+      if(fields.length===5&&fields[1]==="member"&&
+         (binding&&fields[3]==="turn"||fields[3]==="sdk"&&/^[a-f0-9]{32}$/.test(fields[4])))
+        return originalKey(JSON.stringify(fields.slice(1)));
+    }
+    return originalKey(notice);
+  }
+  // Different observations use separate immutable keys. Concurrent acknowledgements
+  // can arrive in either order. Only the opaque event hash and its time are stored.
+  const observations=new Map(),clockPrefix=seenPrefix+"clock.";
+  const turnTimes=new Map(),turnPrefix=seenPrefix+"turn.";
+  function clockOf(key,through=0,sourceThrough=0){
+    const current=context.workspaceState.get(key),memo=turnTimes.get(key);
+    return {through:Math.max(current?.through||0,memo?.through||0,through),
+      sourceThrough:Math.max(current?.sourceThrough||0,memo?.sourceThrough||0,sourceThrough)};
+  }
+  async function recordTurn(key,at,source){
+    const value=clockOf(key,at,source);
+    await context.workspaceState.update(turnPrefix+key.slice(seenPrefix.length)+"."+at+"."+source,true);
+    turnTimes.set(key,clockOf(key,value.through,value.sourceThrough));
+    await context.workspaceState.update(key,turnTimes.get(key));
+  }
+  async function rememberArrival(key,at){
+    if(!Number.isSafeInteger(at)||at<=0||at>=(observations.get(key)||Infinity))return;
+    await context.workspaceState.update(clockPrefix+key.slice(seenPrefix.length)+"."+at,true);
+    observations.set(key,Math.min(observations.get(key)||Infinity,at));
+  }
+  function removeExpiredAcks(clocksOnly=false){
     if(typeof context.workspaceState.keys!=="function")return;
     for(const key of context.workspaceState.keys())
-      if(key.startsWith(seenPrefix)){
+      if(key.startsWith(clockPrefix)){
+        const [id,t]=key.slice(clockPrefix.length).split("."),at=Number(t),event=seenPrefix+id;
+        if(Number.isSafeInteger(at)&&at>0&&at<(observations.get(event)||Infinity))observations.set(event,at);
+      }else if(key.startsWith(turnPrefix)){
+        const [id,at,source]=key.slice(turnPrefix.length).split("."),turn=seenPrefix+id;
+        if(Number.isSafeInteger(+at)&&Number.isSafeInteger(+source))turnTimes.set(turn,clockOf(turn,+at,+source));
+      }else if(!clocksOnly&&key.startsWith(seenPrefix)){
         const until=context.workspaceState.get(key,0);
         if(typeof until==="number"&&until<Date.now())savePet(key,undefined);
       }
@@ -182,14 +219,67 @@ async function openPanel(context,choose=""){
     const token=portraitKey(route);
     return {root:root.id,route,token,key:"teamagent.portrait.v1."+token};
   }
+  // Keep merged signatures through brief switches to a different session or
+  // approval state, within the same bounded window as a visible notification.
+  const mergedByNotice=new Map();
+  // A 1.8.0 acknowledgement identified an exact assistant turn and timestamp.
+  // Adopt it for only one signature. Never mute a second ID by timestamp alone.
+  const legacyBindings=new Map();
+  function adoptLegacy(root,row){
+    if(!root||!row?.issueTurn||!row.issueEventAt||!/^[a-f0-9]{32}$/.test(row.issueSignature||""))return;
+    const old=JSON.stringify([root,"member",row.id,"turn",row.issueTurn,row.issueEventAt]);
+    if(context.workspaceState.get(acknowledgedKey(old))!==true)return;
+    const binding=acknowledgedKey("legacy-180/"+old);
+    const claimed=context.workspaceState.get(binding)||legacyBindings.get(binding);
+    if(claimed&&claimed!==row.issueSignature)return;
+    if(!claimed){
+      // With multiple previously unseen candidates there is no unique owner.
+      const multiple=row.tiedIssues?.some(r=>r.issueSignature!==row.issueSignature&&
+        r.issueTurn===row.issueTurn&&r.issueEventAt===row.issueEventAt);
+      const value=multiple?"ambiguous":row.issueSignature;
+      if(legacyBindings.size>=1024)legacyBindings.delete(legacyBindings.keys().next().value);
+      legacyBindings.set(binding,value);savePet(binding,value);
+      if(value==="ambiguous")return false;
+    }
+    const event=acknowledgedKey(JSON.stringify([root,"member",row.id,"sdk",row.issueSignature]));
+    // Two windows can provisionally claim the same legacy slot. A pointer
+    // back to the surviving choice cannot turn both into permanent reads.
+    if(!context.workspaceState.get(event))savePet(event,{legacy:binding,turn:acknowledgedKey(JSON.stringify([root,"member",row.id,"turn",row.issueTurn]),true)});
+    return true;
+  }
   function addReadReceipts(s){
-    const issues=recentIssues(s,dedup(s),true);
-    const petSeen=issues.filter(e=>{
+    const now=Date.now();
+    for(const [key,memo] of mergedByNotice)if(memo.until<=now)mergedByNotice.delete(key);
+    // A second observer can correct an arrival even without a new notification.
+    let scanned=false;
+    function correct(key,receipt,at){
+      if(receipt&&typeof receipt==="object"&&!receipt.legacy){
+        if(!scanned){removeExpiredAcks(true);scanned=true}
+        at=Math.min(observations.get(key)||Infinity,receipt.at||Infinity,at||Infinity);
+        const write=rememberArrival(key,at);if(write)void Promise.resolve(write).catch(()=>{});
+      }
+      if(receipt&&typeof receipt==="object"&&!receipt.legacy&&Number.isSafeInteger(at)&&at>0&&
+          (!receipt.at||at<receipt.at)){
+        const corrected={...receipt,at};
+        savePet(key,corrected);return corrected;
+      }
+      return receipt;
+    }
+    function isRead(e,member){
       const key=acknowledgedKey(e.key),value=context.workspaceState.get(key,0);
+      if(e.stableTurn&&e.signature&&adoptLegacy(s.root?.id,member))return true;
+      if(e.signature){
+        const event=acknowledgedKey(e.eventKey);
+        const eventReceipt=correct(event,context.workspaceState.get(event),e.eventAt);
+        if(eventReceipt?.merged||eventReceipt?.bound)return true;
+        if(eventReceipt?.legacy&&context.workspaceState.get(eventReceipt.legacy)===e.signature)return true;
+      }
       if(value===true||typeof value==="number"&&value>Date.now())return true;
-      if(!e.stableTurn)return !!e.eventAt&&value?.at===e.eventAt;
-      const turnKey=acknowledgedKey(e.turnKey),prior=context.workspaceState.get(turnKey);
-      if(prior?.through>0&&(!e.eventAt||e.eventAt<=prior.through))return true;
+      if(!e.stableTurn)return !!e.eventAt&&(e.signature?!!value?.at:value?.at===e.eventAt);
+      if(!scanned){removeExpiredAcks(true);scanned=true}
+      const turnKey=acknowledgedKey(e.turnKey),prior=clockOf(turnKey);
+      if(e.signature&&e.eventAt&&member?.issueLocalTime===false&&prior?.sourceThrough>e.eventAt)return true;
+      if(prior?.through>0&&(!e.eventAt||(!e.signature&&e.eventAt<=prior.through)))return true;
       // A session.error can be observed before an assistant message exists. Adopt its read
       // receipt once, using the bridge's correlated event or (after an observer restart) the
       // same parent/user + an error timestamp contained in this assistant's actual interval.
@@ -197,13 +287,93 @@ async function openPanel(context,choose=""){
       if(typeof slot!=="string"||!slot.startsWith(seenPrefix))return false;
       const receipt=context.workspaceState.get(slot);
       if(!receipt?.at||(receipt.bound&&receipt.bound!==turnKey))return false;
-      if(e.eventKey?receipt.at!==e.eventAt:!(e.started>0&&e.started<=receipt.at&&e.ended>=receipt.at))return false;
-      if(!receipt.bound)savePet(slot,{at:receipt.at,bound:turnKey});
-      savePet(turnKey,{through:Math.max(prior?.through||0,receipt.at)});
+      if(e.eventKey?(!e.signature&&receipt.at!==e.eventAt):!(e.started>0&&e.started<=receipt.at&&e.ended>=receipt.at))return false;
+      if(!receipt.bound)savePet(slot,{at:receipt.at,bound:e.signature?acknowledgedKey(e.turnKey,true):turnKey});
+      void recordTurn(turnKey,receipt.at,receipt.sourceAt||0).catch(()=>{});
       if(e.eventKey)savePet(key,true);
       return true;
-    }).map(e=>e.key);
-    return {...s,petSeen};
+    }
+    function preferUnread(row){
+      if(!s.root||!row||!["failed","incomplete"].includes(row.state))return row;
+      const frame={connection:s.connection,at:s.at,root:{id:s.root.id,state:"waiting"}};
+      let independent;
+      for(const fields of [row,...(row.tiedIssues||[])]){
+        const candidate={...row,...fields};
+        const issue=recentIssues(frame,[candidate],true)[0];
+        if(candidate.state==="failed"&&candidate.issueLocalTime&&issue?.signature&&(issue.stableTurn||candidate.failureTurn)){
+          const event=acknowledgedKey(issue.eventKey);
+          const prior=correct(event,context.workspaceState.get(event),issue.eventAt);
+          const bound=prior?.bound||prior?.turn;
+          const turn=issue.stableTurn?candidate.issueTurn:candidate.failureTurn;
+          const slot=issue.turnKey||JSON.stringify([s.root.id,"member",candidate.id,"turn",turn]);
+          // A replay may land inside the next assistant's failure interval.
+          // Its acknowledgement belongs to the original turn only.
+          if(bound?bound!==acknowledgedKey(slot,true):
+             prior&&(!prior.at||(issue.started&&prior.at<issue.started)||(issue.stableTurn&&issue.ended&&prior.at>issue.ended))){
+            independent={...candidate,issueTurn:turn,issueSignature:"",issueEventAt:0,issueAt:candidate.ended||candidate.issueStart,
+              issueLocalTime:false,tiedIssues:[],mergedIssues:[]};
+            continue;
+          }
+        }
+        if(issue&&!isRead(issue,candidate))return candidate;
+      }
+      if(independent)return independent;
+      const fallback=row.assistantFailure;
+      if(fallback){
+        const issue=recentIssues(frame,[fallback],true)[0];
+        if(issue&&!isRead(issue,fallback))return fallback;
+      }
+      if(row.state==="incomplete"&&row.stopAt&&row.issueLocalTime&&row.issueSignature){
+        const key=acknowledgedKey(JSON.stringify([s.root.id,"member",row.id,"sdk",row.issueSignature]));
+        const ack=correct(key,context.workspaceState.get(key),row.issueEventAt);
+        if(ack?.at&&ack.at<=row.stopAt)return {...row,state:"finished",ended:row.stopAt,
+          issueAt:0,issueEventAt:0,issueSignature:"",issuePeers:null,tiedIssues:[],mergedIssues:[]};
+      }
+      return row;
+    }
+    s={...s,root:preferUnread(s.root),children:(s.children||[]).map(preferUnread)};
+    const members=dedup(s),issues=recentIssues(s,members,true);
+    const notices={};
+    const byID=new Map([s.root,...members].filter(Boolean).map(r=>[r.id,r]));
+    for(const e of issues)if(e.signature&&e.type==="member"){
+      const previous=mergedByNotice.get(e.eventKey);
+      const grouped=new Set(previous?.grouped),through=new Map(previous?.through);
+      const turns=new Map(previous?.turns),arrivals=new Map(previous?.arrivals);
+      const source=byID.get(e.id);
+      for(const sig of source?.mergedIssues||[])if((grouped.size<256||grouped.has(sig))&&sig!==e.signature&&/^[a-f0-9]{32}$/.test(sig)){
+        grouped.add(sig);
+        const at=source.mergedTimes?.[sig];
+        if(Number.isSafeInteger(at)&&at>0)arrivals.set(sig,Math.min(arrivals.get(sig)||Infinity,at));
+      }
+      for(const r of source?.tiedIssues||[])if((grouped.has(r.issueSignature)||r.issueSignature===e.signature)&&
+         Number.isSafeInteger(r.issueEventAt)){
+        arrivals.set(r.issueSignature,Math.min(arrivals.get(r.issueSignature)||Infinity,r.issueEventAt));
+        if(!/^msg_[\w-]{1,120}$/.test(r.issueTurn||""))continue;
+        const key=acknowledgedKey(JSON.stringify([s.root.id,e.type,e.id,"turn",r.issueTurn]));
+        turns.set(r.issueSignature,acknowledgedKey(JSON.stringify([s.root.id,e.type,e.id,"turn",r.issueTurn]),true));
+        if(r.issueLocalTime!==false)continue;
+        if(through.size<256||through.has(key))through.set(key,Math.max(through.get(key)||0,r.issueEventAt));
+      }
+      if(grouped.size){
+        if(mergedByNotice.size>=1024&&!mergedByNotice.has(e.eventKey))mergedByNotice.delete(mergedByNotice.keys().next().value);
+        mergedByNotice.set(e.eventKey,{grouped,through,turns,arrivals,until:e.stamp+alertWindowMs});
+        // Presentation identity is separate from the persistent per-error key.
+        notices[e.key]=portraitKey(JSON.stringify([e.key,[...grouped].sort(),[...through].sort(),[...turns].sort()]));
+      }
+    }
+    const petSeen=issues.filter(e=>isRead(e,byID.get(e.id))).map(e=>e.key);
+    for(const e of issues)if(e.signature&&petSeen.includes(e.key)){
+      // A stale observer can arrive after the visible alert was acknowledged.
+      // Only fold strictly older siblings. Unseen ties remain independent.
+      const source=byID.get(e.id),ties=new Set((source?.tiedIssues||[]).map(r=>r.issueSignature));
+      for(const sig of source?.mergedIssues||[])if(sig!==e.signature&&!ties.has(sig)&&/^[a-f0-9]{32}$/.test(sig)){
+        const key=acknowledgedKey(JSON.stringify([s.root.id,e.type,e.id,"sdk",sig]));
+        const at=source.mergedTimes?.[sig]||0;
+        if(!correct(key,context.workspaceState.get(key),at))savePet(key,{merged:true,at,turn:e.stableTurn?acknowledgedKey(e.turnKey,true):""});
+      }
+      mergedByNotice.delete(e.eventKey);
+    }
+    return {...s,petSeen,notices};
   }
   async function acknowledge(request){
     const s=entry.last?.snapshot,selection=desk.selection();
@@ -215,14 +385,37 @@ async function openPanel(context,choose=""){
     // Separate keys also let simultaneous editor windows acknowledge different records safely.
     // A late journal completion may arrive long past the transient notification window.
     // Persist a content-free receipt for an acknowledged real turn. Legacy time-only receipts expire.
-    const item=recentIssues(s,dedup(s)).find(x=>x.key===visible.notice),key=acknowledgedKey(visible.notice);
+    const item=recentIssues(s,dedup(s)).find(x=>(s.notices?.[x.key]||x.key)===visible.notice);
     if(!item)return;
+    const key=acknowledgedKey(item.key);
+    const acknowledgedRow=item.type==="member"&&[s.root,...dedup(s)].find(r=>r.id===item.id);
+    const sourceAt=acknowledgedRow?.issueLocalTime===false?item.eventAt:0;
+    // Acknowledge only siblings actually merged into this notification. A new
+    // signature with the same timestamp must still be able to notify the user.
+    if(item.signature&&item.type==="member"){
+      const memo=mergedByNotice.get(item.eventKey);
+      for(const [turn,at] of memo?.through||[]){
+        await recordTurn(turn,at,at);
+      }
+      for(const sig of [...(memo?.grouped||[])]){
+        const other=acknowledgedKey(JSON.stringify([s.root.id,item.type,item.id,"sdk",sig]));
+        const existing=context.workspaceState.get(other);
+        const at=memo.arrivals.get(sig)||0;
+        await rememberArrival(other,at);
+        if(!existing||existing.legacy)await context.workspaceState.update(other,{merged:true,at,turn:memo.turns.get(sig)||""});
+        else if(at&&typeof existing==="object"&&(!existing.at||at<existing.at))
+          await context.workspaceState.update(other,{...existing,at});
+      }
+      mergedByNotice.delete(item.eventKey);
+    }
+    if(item.signature)await rememberArrival(acknowledgedKey(item.eventKey),item.eventAt);
     if(item.stableTurn){
-      const turnKey=acknowledgedKey(item.turnKey),prior=context.workspaceState.get(turnKey);
-      await context.workspaceState.update(turnKey,{through:Math.max(prior?.through||0,item.eventAt||item.stamp)});
+      const turnKey=acknowledgedKey(item.turnKey);
+      await recordTurn(turnKey,item.eventAt||item.stamp,sourceAt);
       if(item.eventKey)await context.workspaceState.update(key,true);
+      if(item.signature)await context.workspaceState.update(acknowledgedKey(item.eventKey),{at:item.eventAt,bound:acknowledgedKey(item.turnKey,true),sourceAt});
     }else if(item.eventKey){
-      await context.workspaceState.update(key,{at:item.eventAt,bound:""});
+      await context.workspaceState.update(key,{at:item.eventAt,bound:"",sourceAt});
       if(item.owner)await context.workspaceState.update(acknowledgedKey(item.owner),key);
     }else await context.workspaceState.update(key,Date.now()+alertWindowMs+5000);
     const latest=entry.last?.snapshot;
@@ -260,9 +453,26 @@ async function openPanel(context,choose=""){
     }finally{pickingCharacter=false;}
   }
   function hint(reason,reload=false){const [title,detail]=setupHints[reason]||setupHints["local-error"];deliver({type:"notice",reason,title,detail,reload,setup:reason==="missing"})}
+  let clearBoardOnReveal=false;
+  panel.onDidChangeViewState?.(()=>{
+    if(entry.closed)return;
+    if(!panel.visible){
+      clearBoardOnReveal=true;
+      entry.feed?.observeBoard?.("");
+    }else if(clearBoardOnReveal){
+      clearBoardOnReveal=false;
+      void panel.webview.postMessage({type:"swarm-dismiss"});
+    }
+  });
   panel.onDidDispose(()=>{entry.closed=true;pet.dispose();panels.delete(root);if(entry.feed)void entry.feed.close()});
   panel.webview.onDidReceiveMessage(msg=>{
     if(entry.closed||!msg||typeof msg!=="object")return;
+    if(msg.type==="swarm-watch"){
+      if(msg.id==="")entry.feed?.observeBoard?.("");
+      else if(allowed()&&panel.visible&&msg.id===entry.last?.snapshot?.root?.id&&typeof msg.ticket==="string"&&/^[a-f0-9-]{36}$/.test(msg.ticket))
+        entry.feed?.observeBoard?.(msg.id,msg.ticket);
+      return;
+    }
     if(msg.type==="fish-perform"&&allowed()&&["jump","wave","dance"].includes(msg.action)){pet.perform(msg.action);return;}
     if(msg.type==="fish-acknowledge"){
       void acknowledge(msg).catch(()=>{if(!entry.closed)vscode.window.showWarningMessage("这条提醒未能收起，请重试。");});
@@ -378,6 +588,10 @@ async function openPanel(context,choose=""){
     hint("starting");
     const feed=await openFeed(root,{
       selection:desk.selection(),
+      onBoard:(id,page,ticket)=>{
+        if(!entry.closed&&allowed()&&panel.visible&&entry.last?.snapshot?.root?.id===id)
+          void panel.webview.postMessage({type:"swarm-page",id,page,ticket});
+      },
       onState:s=>{desk.observe(s);deliver({type:"status",snapshot:{...displayRoutes(s,entry.pair),fileCount:s.root?desk.count(s.root.id):0}})},
       onWaiting:r=>{desk.observe(null);hint(r,r==="startup")}
     });

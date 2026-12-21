@@ -5,7 +5,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 
 const labels = {
-  busy: "执行中", retry: "重试中", approval: "等待批准", question: "等待答复",
+  scheduled: "已安排定时执行", offline: "会话离线", busy: "执行中", retry: "重试中", approval: "等待批准", question: "等待答复",
   failed: "报错", finished: "本轮已结束", incomplete: "待核对", waiting: "等待中"
 };
 const fileStates = {same: "与登记版本一致", changed: "已变更", missing: "文件缺失", outside: "超出项目范围", unstable: "读取时发生变化", unreadable: "暂不可读"};
@@ -76,7 +76,7 @@ function reviewReceipts(lead,members,workflow,plan){
   for(const [id,route] of observed){
     const primary=workflow?.tasks?.some(t=>t.childId===id)?workflow.leadRoute:native.get(id);
     const fallback=!primary&&lead.model?"（当前主控采样 "+text(lead.model)+"）":"";
-    const result=routeOK(primary)&&routeOK(route)?(primary===route?"同模型路由复核":"不同路由复核"):"实际路由证据不足";
+    const result=routeOK(primary)&&routeOK(route)?(primary===route?"与主控共用路由":"与主控路由不同"):"实际路由证据不足";
     rows.push("- "+text(id)+" · "+result+" · 主控 "+text(primary||"派单时路由未知")+fallback+" · 复核 "+text(route||"未知"));
   }
   return rows.length?["## 实际复核路由","",...rows,""]:[];
@@ -93,7 +93,8 @@ function recordedNotes(notes,source,stamp){
 function machineRows(flow,verified,sessionID){
   if(!flow || typeof flow.id!=="string" || !Array.isArray(flow.tasks))return ["本次采样未报告结构化工作流验收。"];
   const count=n=>Number.isSafeInteger(n)&&n>=0?String(n):"未报告";
-  const rows=["工作流 "+text(flow.id)+" · 运行结束时记录 "+workflowState(flow.state)+"。并发上限 "+count(flow.concurrency)+"，派单预算已用 "+count(flow.dispatches)+" / "+count(flow.maxDispatches)+" 次。",""];
+  const label=flow.reviewPending&&flow.state==="passed"?"执行结束，仍需复核":workflowState(flow.state);
+  const rows=["工作流 "+text(flow.id)+" · 运行结束时记录 "+label+"。并发上限 "+count(flow.concurrency)+"，派单预算已用 "+count(flow.dispatches)+" / "+count(flow.maxDispatches)+" 次。",""];
   const checks=new Map(verified.map(f=>[receiptKey({path:f.path,sha256:f.baseline}),f]));
   const references=workflowFiles(flow);
   const stale=references.some(ref=>checks.get(receiptKey(ref))?.state!=="same");
@@ -104,10 +105,12 @@ function machineRows(flow,verified,sessionID){
   if(changed)rows.push("本次复核发现 "+changed+" 项文件证据已变化或无法读取。请按下列明细重新验收。","");
   for(const task of flow.tasks){
     if(!task || typeof task.id!=="string")continue;
-    rows.push("- "+text(task.id)+" · "+workflowState(task.state)+(task.childId?" · 子会话 "+sessionID(task.childId):"")+
+    rows.push("- "+text(task.id)+" · "+(task.reviewPending?"待独立复核":workflowState(task.state))+(task.childId?" · 子会话 "+sessionID(task.childId):"")+
       (typeof task.rule==="string"?" · 规则 "+text(task.rule):""),
       "  - 门禁说明："+(text(task.reason)||"本次未报告原因"));
-    if(task.audit)rows.push("  - 专业复核 "+text(task.audit.decision)+" · "+text(task.audit.reason));
+    if(task.audit)rows.push((task.reviewPending?"  - 原始回执 ":"  - 专业复核 ")+text(task.audit.decision)+" · "+text(task.audit.reason));
+    if(task.reviewRoutes?.shared?.length)rows.push("  - 复核共用路由 · "+task.reviewRoutes.shared.map(text).join("、")+"。本次意见不能证明独立复核。");
+    if(task.reviewRoutes?.missing?.length)rows.push("  - 路由待核 · "+task.reviewRoutes.missing.map(text).join("、"));
     for(const input of task.inputs||[]){
       const ref=receiptFile(input), current=ref&&files.get(receiptKey(ref));
       rows.push("  - 岗位输入 "+text(input.path)+" · "+(input.complete?"派工时完整读取":"派工时覆盖待确认")+" · 当时 SHA-256 "+text(input.sha256)+" · "+(current?fileStates[current.state]:"本次未复核"));
@@ -129,6 +132,10 @@ function adapterRows(info){
   const rows=["","## Kilo 与 SDK 观测","","Kilo "+version+" · 协议 "+(Number.isSafeInteger(info?.protocol)?info.protocol:"未报告")+" · "+
     ({available:"本次观测接口可用",limited:"观测范围受限",unavailable:"本次观测接口不可用"}[info?.status]||"SDK 能力未报告")];
   if(!info)return rows;
+  if(info.discoveryLimited)rows.push("- 会话列表采集不完整，其他会话请回 Kilo 核对。");
+  const coverage=Object.values(info.pendingCoverage||{});
+  if(coverage.includes("list-unavailable"))rows.push("- 待办列表暂不可读，请回 Kilo 核对。");
+  else if(coverage.includes("events-only"))rows.push("- 部分待办只能观察实时事件，请回 Kilo 核对更早的待办。");
   for(const [key,label] of [["missingMethods","缺少方法"],["unknownStates","未识别状态"],["unknownEvents","未识别事件"],["invalidResponses","非预期返回"]]){
     if(Array.isArray(info[key])&&info[key].length)rows.push("- "+label+"："+info[key].map(text).join("、"));
   }
@@ -163,7 +170,7 @@ function handoff(snapshot, findings, notes=[], verified=[]) {
   const rows=[
     "# "+text(lead.title||"团队任务")+" · 交接单","",
     "会话 "+sessionID(lead.id)+"  ","状态采样（本机时间） "+stamp(snapshot.at)+"  ","主控 "+value(lead)+"。",
-    "计划 "+planned+" · 实派 "+members.length+" · 已结束 "+(end.length+failed)+" · 失败 "+failed+"。",
+    "计划 "+planned+" · 实派 "+(snapshot.partialTree?"待核（已看到 "+members.length+"）":members.length)+" · 已结束 "+(end.length+failed)+" · 失败 "+failed+"。",
     "计划来源："+planSource+"。实派按 Kilo 子会话 ID 去重，已结束包含失败，验收结论见机器验收。",
     ...(snapshot.noDispatch===true&&snapshot.connection==="ready"&&lead.state==="finished"&&!members.length?["","**未派单／单人完成**。本次完整采样中，主控已结束，实际子会话为零。"]:[]),"",
     "## 用户确认的决定","",...recordedNotes(notes,"user",stamp),"",
@@ -171,7 +178,8 @@ function handoff(snapshot, findings, notes=[], verified=[]) {
     "## 机器验收与文件证据","",...machineRows(snapshot.workflow,verified,sessionID),
     ...reviewReceipts(lead,members,snapshot.workflow,snapshot.plan),...adapterRows(snapshot.compatibility),"",
     "## 接手先看","",
-    ...(open.length?open.map(r=>"- "+value(r)+" · "+task(r)+"。"+instructions[r.state]) : ["采样时未观察到待批准、待答复、报错或重试。"]),
+    ...(snapshot.partialTree?["- 子会话列表尚未同步，请先回 Kilo 核对待办。"]:[]),
+    ...(open.length?open.map(r=>"- "+value(r)+" · "+task(r)+"。"+instructions[r.state]) : snapshot.partialTree?[]:["采样时未观察到待批准、待答复、报错或重试。"]),
     ...pending.map(r=>"- "+value(r)+" · "+task(r)),"",
     "## 正常结束的子任务","",
     ...(end.length?end.map(r=>"- "+task(r)):["暂无正常结束的子任务。"]),"",

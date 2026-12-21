@@ -65,7 +65,7 @@ try:
         return [r for r in events() if r.get("state",{}).get("root") and r["state"]["root"]["id"]==session and r["state"]["root"]["state"]=="finished"]
     observed_first=wait(lambda:next(iter(observed()),None),12)
     assert observed_first["state"].get("noDispatch") is True
-    compat=observed_first["state"]["compatibility"];assert compat["protocol"]==3 and compat["status"]=="available",compat
+    compat=observed_first["state"]["compatibility"];assert compat["protocol"]==4 and compat["status"]=="available",compat
     lag=observed_first["at"]-native_end
     assert 0<=lag<=2000,(lag,native_end,observed_first["at"])
     # Wait for a later sample after the final burst. The observer has no simulation clock.

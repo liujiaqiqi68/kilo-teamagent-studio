@@ -19,7 +19,7 @@
 
 ```powershell
 python src/build.py
-Get-FileHash .\dist\TeamAgent-Studio-1.8.0.vsix -Algorithm SHA256
+Get-FileHash .\dist\TeamAgent-Studio-1.9.0.vsix -Algorithm SHA256
 ```
 
 预期的哈希见与当前构建一同交付的 SHA256SUMS.txt。
@@ -30,6 +30,10 @@ Get-FileHash .\dist\TeamAgent-Studio-1.8.0.vsix -Algorithm SHA256
 
 ```powershell
 New-Item -ItemType Directory -Force evidence | Out-Null
+node --test check/maintenance.test.cjs check/alerts.test.cjs check/pet-ipc.test.cjs
+node check/discovery-check.cjs
+node check/observer-boundaries.cjs
+node check/sdk-compat-check.cjs
 node check/workflow-check.cjs
 node check/workflow-restart.cjs
 node check/decision-workflow.cjs
@@ -47,6 +51,10 @@ node check/installer-upgrade.cjs
 node check/narrow.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" --preview
 ```
 
+测试 1.8.0 和 1.9.0 的运行时切换时，只用已核验的两版 VSIX。把两个包各自的 extension 目录作为参数依次传给 node check/upgrade-roundtrip.cjs。测试只使用临时个人目录和合成项目。它覆盖用户级插件切换、重复安装、回退、个人档位和自定义岗位。还会让旧模块读取新版因复核路由冲突而暂停的计划，确认没有再次派发或改动记录。
+
+运行 node check/pet-web-tests.mjs 并传入 Chrome 程序路径，可检查协作舱和离线体验页。若要测自定义形象，在本机把自定义 VSIX 内的 extension/board.html 复制到 dist/personal/board.html，追加 --personal 参数。使用与该包同一构建的离线页。请勿将私人图集、页面或测试截图提交至公共仓库。
+
 ## 使用真实 Kilo 和 VS Code
 
 准备 VS Code、[Kilo 7.8.32 Windows VSIX](https://github.com/Kilo-Org/kilocode/releases/tag/v7.8.32) 以及两个版本的 Windows 运行时。`py.exe -3 -B check/fetch-pinned.py 7.8.25` 和 `py.exe -3 -B check/fetch-pinned.py 7.8.32` 会优先从已登记的本地包提取运行时，校验摘要并打印 D 盘路径。缺包且允许联网时再加 --download。旧版安装包可从 [TeamAgent Studio 1.3.1](https://github.com/liujiaqiqi68/kilo-teamagent-studio/releases/tag/v1.3.1) 获取。
@@ -55,11 +63,17 @@ node check/narrow.mjs "C:\Program Files\Google\Chrome\Application\chrome.exe" --
 
 ```powershell
 py.exe -3 -B check/verify_release.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<7.8.25 kilo.exe>" "<7.8.32 kilo.exe>" "<TeamAgent 1.3.1 VSIX>"
-py.exe -3 -B check/workflow-native.py --kit ".\dist\TeamAgent-Studio-1.8.0-offline.zip" --kilo "<kilo.exe>" --out ".\evidence\workflow-native.json"
-py.exe -3 -B check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.5.0 VSIX>" ".\dist\TeamAgent-Studio-1.8.0.vsix"
+py.exe -3 -B check/workflow-native.py --kit ".\dist\TeamAgent-Studio-1.9.0-offline.zip" --kilo "<kilo.exe>" --out ".\evidence\workflow-native.json"
+py.exe -3 -B check/inplace-upgrade.py "<Code.exe>" "<Kilo 7.8.32 VSIX>" "<TeamAgent 1.8.0 VSIX>" ".\dist\TeamAgent-Studio-1.9.0.vsix"
 py.exe -3 -B check/multiruntime/verify-cases.py --source . --kilo "<7.8.32 kilo.exe>"
 ```
 
 第一条覆盖实际编辑器面板、两个模型提供商、不同用户的模型与档位、50 个子会话、待批准请求与重连。工作流测试直接从 ZIP 提取 VSIX，运行错值、正值、单人和分片并发用例。原地升级测试用同一份 VS Code 配置从所指定的旧 VSIX 原地升级，核对编辑器标签上的实际版本、原来固定的会话和登记过的文件。多实例测试用两个 Kilo 实例检验跨会话请求、正常切换和新增的下一级任务。网关可用性、模型表现和并发上限需在对应环境中验证。
 
+编辑器原地升级测试可选 1.8.0 → 1.9.0。上面的 1.3.1 参数用于单独的兼容性用例。回退另行核验，先结束本轮任务，安装原 1.8.0 VSIX 并重载同一项目的所有窗口。核对标签版本、个人模型、固定会话、登记文件和旧记录只读，确保没有跨版本续派任务。
+
 专项验收可运行 py.exe -3 -B check/specialists-native.py --kit <offline.zip> --kilo <kilo.exe> --out <receipt.json>。测试使用四个本机模拟模型端点和隔离项目，检查原图、长文、规划传递、档位、退回与缺证据等场景。
+
+## 1.9.0 留言板和升级检查
+
+在构建后运行 `node check/sdk-compat-check.cjs`、`node check/panel-state-check.cjs`、`node check/swarm-check.cjs`。用 `node check/narrow.mjs "D:\Tools\chrome.exe" --preview --swarm` 检查三种宽度。升级回退脚本的参数依次为 1.8.0、新版、可选的 1.8.1 解包后的 extension 目录。它只对隔离副本调用打包模块，不安装到日用编辑器。

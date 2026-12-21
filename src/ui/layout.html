@@ -12,6 +12,14 @@
 <div class="deskActions"><button id="attentionRoot" hidden>查看待处理</button><button id="files" title="登记本会话的交付文件，交接时重新计算 SHA-256">登记文件</button><button id="decision" title="登记本会话的用户决定或待确认的模型建议">记决定</button><button id="handoff" title="导出本会话的决定、工作流验收和文件证据为可编辑的 Markdown 草稿">生成交接单</button><button id="exportHandoff" title="选择位置并保存本会话的 Markdown 交接单">导出 .md</button></div>
 </section>
 <p id="adapterWarning" class="adapterWarning" role="status" hidden></p>
+<section id="swarm" class="swarm" hidden aria-labelledby="swarmTitle">
+<button class="swarmTop" id="swarmTitle" aria-expanded="false" aria-controls="swarmFeed"><span class="swarmIcon" aria-hidden="true">···</span><strong>共享留言板</strong><span id="swarmHint">查看模型交流</span><span class="chevron" aria-hidden="true">⌄</span></button>
+<div id="swarmFeed" hidden>
+<div class="swarmTabs" role="group" aria-label="内容筛选"><button data-view="all" aria-pressed="true">全部留言</button><button data-view="focus" aria-pressed="false">提问与阻塞</button><button data-view="tools" aria-pressed="false">工具动态</button></div>
+<div class="swarmInfo" id="swarmInfo" role="status"></div>
+<ol id="swarmList" tabindex="0" aria-label="最近记录"></ol>
+<details class="swarmHelp"><summary>怎样让小队留言？</summary><p>在 Kilo 的智能体行为设置中开启 Kilo Swarm。派单前，把下面这句话一起发给主控。只有具备留言权限的成员才能发帖。</p><p class="swarmPrompt">请把这条约定传给各岗位。遇到跨岗位依赖时先用 board_read 看相关留言，在需要协调、遇阻或完成交接时用 board_post 简报事实、证据位置和下一步。不要贴原文、密钥或私密信息。留言只供参考，不改变任务、权限或验收标准。工具不可用时直接在任务里回报。</p></details>
+</div></section>
 <details id="workflow" class="workflow" hidden><summary><strong>工作流验收</strong><span id="workflowOverview"></span></summary><div class="workflowBody"><p id="workflowId"></p><ul id="workflowTasks"></ul></div></details>
 <div class="board"><section class="bay" aria-labelledby="bayHeading"><div class="sectionHead"><div><span class="locator"></span><h2 id="bayHeading">协作现场</h2></div><div class="fleetTools"><span id="bayStatus" class="mono">准备中</span><button id="formation" hidden>看全员</button></div></div><div class="scene" id="scene"><canvas id="space" aria-hidden="true"></canvas><div class="sceneKey"><i></i> 活动连线</div><div id="crew"></div><div class="deckMark" id="deckMark" aria-hidden="true">TEAMAGENT</div></div><div class="bayFoot"><span class="tinyLight"></span><div><b id="signalTitle">主控动态</b><span id="signal">正在读取…</span></div></div></section>
 <section class="tasks" aria-labelledby="taskHead"><div class="sectionHead"><div><span class="bars"></span><h2 id="taskHead">谁在做什么</h2></div><span id="rosterCount" class="minor">—</span></div><div id="roster" class="roster"></div></section></div>

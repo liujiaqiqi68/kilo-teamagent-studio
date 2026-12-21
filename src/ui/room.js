@@ -1,5 +1,5 @@
 "use strict";
-const captions={approval:"等你批准",question:"等你答复",busy:"执行中",finished:"已完成",failed:"遇到错误",retry:"重试中",incomplete:"待核对",pastFailed:"历史失败",pastIncomplete:"历史未完成",waiting:"等待中",idle:"待派单",unknown:"待连接"};
+const captions={scheduled:"已定时",offline:"会话离线",approval:"等你批准",question:"等你答复",busy:"执行中",finished:"已完成",failed:"遇到错误",retry:"重试中",incomplete:"待核对",pastFailed:"历史失败",pastIncomplete:"历史未完成",waiting:"等待中",idle:"待派单",unknown:"待连接"};
 const api=acquireVsCodeApi();
 const fish=createFishCompanion(api,
   member=>openDetails(member?{kind:"member",key:member,title:"需要关注的会话"}:null),
@@ -37,7 +37,7 @@ function routeUsable(route){
 function routeText(item,config){
  if(item?.model){
    const lead=current?.workflow?.tasks?.some(t=>t.childId===item.id)?current.workflow.leadRoute:current?.plan?.reviews?.find(r=>r.childId===item.id)?.leadRoute;
-   const review=item.role==="review"&&routeUsable(lead)&&routeUsable(item.model)?(item.model===lead?" · 同模型路由复核":" · 不同路由复核"):"";
+   const review=item.role==="review"&&routeUsable(lead)&&routeUsable(item.model)?(item.model===lead?" · 与主控共用路由":" · 与主控路由不同"):"";
    return "调用 "+item.model+" · "+(item.variant||"档位未报告")+review;
  }
  if(config?.personal)return "个人选择 "+config.personal+" · "+(config.personalEffort||config.variant||"默认档位");
@@ -85,6 +85,11 @@ function showWorkflow(s){
    for(const [key,label] of [["missingMethods","缺少方法"],["unknownStates","未识别状态"],["unknownEvents","未识别事件"],["invalidResponses","非预期返回"]]){
      if(Array.isArray(compat?.[key])&&compat[key].length)details.push(label+"："+compat[key].join("、"));
    }
+   const coverage=Object.values(compat?.pendingCoverage||{});
+   if(compat?.discoveryLimited)details.push("部分会话暂不可读");
+   if(s.partialTree)details.push("子会话列表正在同步，请回 Kilo 核对待办");
+   if(coverage.includes("list-unavailable"))details.push("待办列表暂不可读，请回 Kilo 核对");
+   else if(coverage.includes("events-only"))details.push("部分待办仅可观察实时事件");
    const status=["offline","stale"].includes(s.connection)&&compat?.status==="available"?"接口已识别，本次会话暂不可读":({available:"SDK 观测可用",limited:"SDK 观测受限",unavailable:"SDK 观测不可用"})[compat?.status]||"SDK 能力未报告";
    warn.textContent="Kilo "+version+" · 协议 "+(Number.isSafeInteger(compat?.protocol)?compat.protocol:"未报告")+" · "+status+(details.length?" · "+details.join(" / "):"");
  }
@@ -95,21 +100,24 @@ function showWorkflow(s){
  if(sig===workflowSignature)return;
  workflowSignature=sig;
  const n=value=>Number.isSafeInteger(value)&&value>=0?value:"—";
- byId("workflowOverview").textContent=(s.connection==="stale"?"上次读数 · ":"运行记录 · ")+workflowState(flow.state)+(flow.auditStatus?" · "+flow.auditStatus:"")+" · 并发上限 "+n(flow.concurrency)+" · 派单预算已用 "+n(flow.dispatches)+"/"+n(flow.maxDispatches)+" 次";
+ const overview=flow.reviewPending&&flow.state==="passed"?"执行结束":workflowState(flow.state);
+ byId("workflowOverview").textContent=(s.connection==="stale"?"上次读数 · ":"运行记录 · ")+overview+(flow.auditStatus?" · "+flow.auditStatus:"")+" · 并发上限 "+n(flow.concurrency)+" · 派单预算已用 "+n(flow.dispatches)+"/"+n(flow.maxDispatches)+" 次";
  byId("workflowId").textContent="工作流 "+flow.id+(flow.context?" · 原始任务 "+flow.context.bytes+" 字节 · "+flow.context.sha256.slice(0,12):"");
  const list=byId("workflowTasks");list.replaceChildren();
  for(const task of flow.tasks){
    if(!task||typeof task.id!=="string")continue;
-   const li=element("li"),line=element("div","workflowLine"),state=element("span","workflowState",workflowState(task.state));
-   state.dataset.state=task.state;line.append(element("b","",task.id),state);li.append(line);
+   const li=element("li"),line=element("div","workflowLine"),state=element("span","workflowState",task.reviewPending?"待独立复核":workflowState(task.state));
+   state.dataset.state=task.reviewPending?"uncertain":task.state;line.append(element("b","",task.id),state);li.append(line);
    if(task.reason)li.append(element("p","",task.reason));
-   if(task.audit)li.append(element("small","", "复核结论 "+task.audit.decision));
+   if(task.audit)li.append(element("small","", (task.reviewPending?"原始回执 ":"复核结论 ")+task.audit.decision));
    if(task.inputs?.length)li.append(element("small","", "派工时完整读取 "+task.inputs.filter(f=>f.complete).length+" / "+task.inputs.length+" 份指定输入"));
 
    if(task.agent==="teamagent-review"&&task.route){
-     const kind=routeUsable(flow.leadRoute)&&routeUsable(task.route)?(task.route===flow.leadRoute?"同模型路由复核":"不同路由复核"):"主控路由待核";
+     const kind=routeUsable(flow.leadRoute)&&routeUsable(task.route)?(task.route===flow.leadRoute?"与主控共用路由":"与主控路由不同"):"主控路由待核";
      li.append(element("p","",kind+" · "+task.route));
    }
+   if(task.reviewRoutes?.shared?.length)li.append(element("p","routeNote","复核共用路由 · "+task.reviewRoutes.shared.join("、")));
+   if(task.reviewRoutes?.missing?.length)li.append(element("p","routeNote","路由待核 · "+task.reviewRoutes.missing.join("、")));
    const meta=[];
    if(task.childId)meta.push("子会话 "+task.childId);
    if(Array.isArray(task.evidence)&&task.evidence.length)meta.push("已报告 "+task.evidence.length+" 项文件证据");
@@ -140,7 +148,7 @@ function deskView(s){
  const section=byId("sessionTools");
  section.hidden=!roots.length&&!s.watch&&!s.root;
  if(decisionSession&&(s.connection!=="ready"||s.root?.id!==decisionSession))closeDecision();
- if(section.hidden)return;
+ // Clear controls even when the last wait disappeared during a disconnect.
  if(pendingWatch!==null&&pendingWatch===s.watch)pendingWatch=null;
  const locked=pendingWatch!==null||s.connection!=="ready"||!s.root;
  filesButton.disabled=locked;handoffButton.disabled=locked;decisionButton.disabled=locked;exportButton.disabled=locked;
@@ -149,7 +157,7 @@ function deskView(s){
  attentionID=blocked[0]?.id||"";
  attentionButton.hidden=!attentionID;
  attentionButton.disabled=s.connection==="stale"||s.connection==="offline"||pendingWatch!==null;
- if(attentionID){attentionButton.textContent=blocked.length+" 项任务等你处理";attentionButton.title="查看 "+(blocked[0].title||"待处理会话")}
+ if(attentionID){attentionButton.textContent=blocked.length+" 项任务等你处理"+(blocked[0].unreadable?" · 会话暂不可读":"");attentionButton.title="查看 "+(blocked[0].title||"待处理会话")}
  byId("sessionCount").textContent="查看会话 · "+roots.length;
  const wanted=pendingWatch??s.watch??"";
  const opts=[["","自动跟随活跃任务"],...roots.map(r=>[r.id,(r.title||"未命名任务")+" · "+(captions[r.state]||"待核对")+(r.attention?" · 待处理 "+r.attention:"")+" · "+r.id.slice(-6)])];
@@ -157,12 +165,12 @@ function deskView(s){
  const sig=JSON.stringify(opts);
  if(sig!==menuSignature){selectRoot.replaceChildren(...opts.map(([v,t])=>new Option(t,v)));menuSignature=sig}
  selectRoot.value=wanted;
- selectRoot.disabled=s.connection==="stale"||s.connection==="offline";
+ selectRoot.disabled=!s.watch&&!roots.length&&(s.connection==="stale"||s.connection==="offline");
 }
 selectRoot.onchange=()=>{
  fish.switching();
  byId("failedRecords").disabled=true;
- pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;decisionButton.disabled=true;exportButton.disabled=true;closeDecision();
+ closeSwarm();swarm.hidden=true;pendingWatch=selectRoot.value;lastGood=null;filesButton.disabled=true;handoffButton.disabled=true;decisionButton.disabled=true;exportButton.disabled=true;closeDecision();
  byId("workflow").hidden=true;byId("noDispatch").hidden=true;byId("adapterWarning").hidden=true;
  for(const id of ["planned","observed","done","failed","working","peak"])byId(id).textContent="—";
  byId("planSource").textContent="";
@@ -174,6 +182,64 @@ attentionButton.onclick=()=>{if(attentionID){selectRoot.value=attentionID;select
 filesButton.onclick=()=>{if(current?.root&&!filesButton.disabled)api.postMessage({type:"files",id:current.root.id})};
 handoffButton.onclick=()=>{if(current?.root&&!handoffButton.disabled)api.postMessage({type:"handoff",id:current.root.id})};
 exportButton.onclick=()=>{if(current?.root&&!exportButton.disabled)api.postMessage({type:"handoff",id:current.root.id,export:true})};
+// Swarm is a separate, read-only feed. Never put posts in status snapshots or the handoff.
+const swarm=byId("swarm"),swarmTitle=byId("swarmTitle"),swarmList=byId("swarmList");
+let swarmRoot="",swarmTicket="",swarmPage=null,swarmMode="all",swarmTimer,swarmSignature="";
+function closeSwarm(){
+ if(swarmRoot)api.postMessage({type:"swarm-watch",id:""});
+ clearTimeout(swarmTimer);swarmPage=null;swarmRoot="";swarmTicket="";swarmSignature="";swarmMode="all";
+ swarmTitle.setAttribute("aria-expanded","false");byId("swarmFeed").hidden=true;
+ byId("swarmHint").textContent="查看模型交流";byId("swarmInfo").textContent="";swarmList.replaceChildren();
+}
+function swarmGuard(){
+ clearTimeout(swarmTimer);
+ swarmTimer=setTimeout(()=>{if(swarmRoot){swarmPage={state:"timeout"};paintSwarm()}},16000);
+}
+function paintSwarm(){
+ if(!swarmRoot||current?.root?.id!==swarmRoot)return;
+ const tools=swarmMode==="tools",focus=swarmMode==="focus";
+ const categories={INFO:"进展",ASK:"提问",HOLD:"阻塞",VETO:"异议",RESULT:"结果"};
+ const priority=k=>["ASK","HOLD","VETO"].includes(k);
+ const page=swarmPage,ready=page?.state==="ready"&&Array.isArray(page.rows);
+ const data=ready?page.rows.slice(0,40):[];
+ byId("swarmHint").textContent=ready?"最近 "+data.length+" 条":"本机会话";
+ for(const b of swarm.querySelectorAll("[data-view]"))b.setAttribute("aria-pressed",String(b.dataset.view===swarmMode));
+ let rows=[],info;
+ if(tools){
+   rows=[current.root,...current.children].filter(x=>x.tool).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,60)
+      .map(x=>({from:(x.id===swarmRoot?"主控":x.agent||x.role||"成员")+" · "+x.id.slice(-5),at:x.updated,body:"最近观察到的工具  "+x.tool,status:captions[x.state]||"待确认"}));
+   info=rows.length?"每个会话显示最近一次可见工具和会话更新时间。标签表示会话状态。":"暂未观察到工具调用。";
+ }else{
+   rows=data.filter(x=>!focus||priority(x.kind));
+   info=!page?"正在读取本会话的 Kilo Swarm 留言…":!ready?
+    (page.state==="behind"?"当前窗口的留言版本较旧，等待同步。工具动态仍可查看。":page.state==="timeout"?"未收到更新，旧留言已收起。请等当前任务结束后重载项目窗口。":page.state==="unsupported"?"当前 Kilo 没有可用的留言接口，仍可看工具动态。":"暂时读不到留言，请核对 Kilo Swarm 和会话权限。工具动态仍可用。"):
+    !data.length?"这支小队还没有留言。可查看工具动态，或展开下方的派单提示。":
+    !rows.length?"最近收到的留言里暂无提问、阻塞或异议。":
+    (page.more?"只显示最近 40 条中的匹配项。":"最新在前。")+"仅本机展示，长文会截断。留言不能替代验收。";
+ }
+ byId("swarmInfo").textContent=info;
+ const signature=JSON.stringify([swarmMode,rows]);if(signature===swarmSignature)return;
+ const keep=swarmList.scrollTop;
+ swarmSignature=signature;swarmList.replaceChildren();
+ for(const m of rows){
+   const item=element("li"),head=element("div","swarmMeta");
+   const badge=element("span","",tools?m.status:categories[m.kind]||"留言");
+   badge.dataset.tone=priority(m.kind)?"focus":m.kind==="RESULT"?"ok":"default";
+   const who=tools?m.from:m.from+" → "+(["*","all","ALL"].includes(m.to)?"全体":m.to)+(m.reply?" · 回复":"");
+   head.append(badge,element("b","",who),element("time","",m.at?new Date(m.at).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):""));
+   item.append(head,element("p","",m.body));swarmList.append(item);
+ }
+ swarmList.scrollTop=keep;
+}
+swarmTitle.onclick=()=>{
+ if(swarmRoot){closeSwarm();return}
+ if(!current?.root?.id||current.connection!=="ready"||pendingWatch!==null||current.partialTree)return;
+ swarmTicket=crypto.randomUUID();swarmRoot=current.root.id;
+ swarmTitle.setAttribute("aria-expanded","true");byId("swarmFeed").hidden=false;
+ api.postMessage({type:"swarm-watch",id:swarmRoot,ticket:swarmTicket});swarmGuard();paintSwarm();
+};
+for(const b of swarm.querySelectorAll("[data-view]"))b.onclick=()=>{swarmMode=b.dataset.view;swarmList.scrollTop=0;paintSwarm()};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)closeSwarm()});
 function present(s){
  current=s;deskView(s);showWorkflow(s);showProfile(s);const observed=new Map();
  for(const row of Array.isArray(s.children)?s.children:[]){
@@ -184,6 +250,9 @@ function present(s){
  alertRows=new Set(TeamFish.recentIssues(s,list).filter(e=>e.type==="member").map(e=>e.id));
  if(pendingWatch!==null)fish.switching();else fish.update(s,list);
  const healthy=["ready","waiting","stale"].includes(s.connection),root=s.root;
+ swarm.hidden=!root||s.connection!=="ready"||!!s.partialTree||pendingWatch!==null;
+ if(swarmRoot&&(swarm.hidden||swarmRoot!==root?.id))closeSwarm();
+ if(swarmRoot)paintSwarm();
  const source=byId("source");source.dataset.kind=s.connection;
  source.textContent=s.connection==="stale"?"上次读数 · 正在重连":s.connection==="ready"?"本机实时":s.connection==="waiting"?"本机已连接 · 等待派单":"连接中断";
  byId("project").textContent=root?(root.title||"TeamAgent 协作任务"):s.connection==="waiting"?"等待团队派单":"等待连接 Kilo";
@@ -193,7 +262,7 @@ function present(s){
  const planned=frozen?s.workflow.tasks.length:hasPlan?s.plan.count:"未登记";
  byId("planned").textContent=healthy&&root?planned:"—";
  byId("planSource").textContent=healthy&&root?(frozen?"冻结工作流":!hasPlan?"计划未登记":s.plan.source==="declared"?"开工前冻结的计划":"逐笔登记的派单意向，事先总数未知"):"";
- byId("observed").textContent=healthy&&root?list.length:"—";
+ byId("observed").textContent=healthy&&root?(s.partialTree?"待核":list.length):"—";
  const busyCount=list.filter(x=>x.state==="busy").length;
  if(root){if(root.id!==followedSession){followedSession=root.id;sampledPeak=0;detailFilter=null}sampledPeak=Math.max(sampledPeak,busyCount)}
  byId("working").textContent=healthy&&root?busyCount:"—";byId("peak").textContent=healthy&&root?sampledPeak:"—";
@@ -201,7 +270,8 @@ function present(s){
  byId("done").textContent=healthy&&root?ended:"—";byId("failed").textContent=healthy&&root?failed:"—";
  byId("failedRecords").disabled=!healthy||!failed;
  const solo=byId("noDispatch");
- solo.hidden=!(s.noDispatch===true&&root?.state==="finished"&&!list.length&&["ready","stale"].includes(s.connection));
+ if(s.partialTree)byId("working").textContent="—";
+ solo.hidden=!(!s.partialTree&&s.noDispatch===true&&root?.state==="finished"&&!list.length&&["ready","stale"].includes(s.connection));
  if(!solo.hidden)byId("noDispatchDetail").textContent=(s.connection==="stale"?"上次采样":"本次采样")+"中主控已结束，实际子会话为零。";
  byId("bayStatus").textContent=root?(captions[root.state]||"状态待确认"):"等待信号";
  displayFleet(s);
@@ -209,6 +279,15 @@ function present(s){
  const issue=flagged.length;
  byId("signalTitle").textContent=issue?"需要关注":"主控动态";
  byId("signal").textContent=issue?issue+" 个需关注 · "+flagged.slice(0,2).map(x=>(x.role==="lead"?"主控":"#"+tagFor(x)+" "+ROLE[x.role].name)+" "+captions[x.state]).join("，")+(flagged.some(x=>["approval","question"].includes(x.state))?"。请回 Kilo 对话处理。":""):!root?(s.hint||"等待团队会话"):["finished","failed"].includes(root.state)?"主控已结束本轮，子任务状态见右侧。":list.length?"已收到 "+list.length+" 个子会话，来自 "+new Set(list.map(x=>x.role)).size+" 个子岗位。":"主控已接单，正在等待第一个子会话。";
+ const pauses=[["scheduled","已定时"],["offline","会话离线"]].map(([state,label])=>{
+   const n=list.filter(x=>x.state===state).length;
+   return n?label+" "+n:"";
+ }).filter(Boolean);
+ if(root&&!issue){
+   if(["scheduled","offline"].includes(root.state))
+     byId("signal").textContent=root.state==="scheduled"?"主控已安排定时执行。":"主控会话处于离线状态。";
+   if(pauses.length)byId("signal").textContent+=" 子会话中"+pauses.join(" · ")+"。";
+ }
  const events=[];for(const x of list){if(x.started)events.push({time:x.started,x,text:"已派单"});if(x.ended&&["finished","failed"].includes(x.state))events.push({time:x.ended,x,text:captions[x.state]})}
  events.sort((a,b)=>b.time-a.time);const el=byId("events");el.replaceChildren();
  for(const e of events.slice(0,3)){const li=element("li");li.style.setProperty("--t",ROLE[e.x.role]?.t||"#95b4cb");
@@ -277,6 +356,16 @@ function showNotice(title,detail,reload=false,setup=false){
 window.addEventListener("message",event=>{
  const msg=event.data;
  if(!msg||typeof msg!=="object")return;
+ if(msg.type==="swarm-dismiss"){closeSwarm();return}
+ if(msg.type==="swarm-page"){
+   if(swarmRoot&&msg.ticket===swarmTicket&&msg.id===swarmRoot&&current?.root?.id===msg.id&&current.connection==="ready"){
+     if(!["ready","unsupported","refresh","behind"].includes(msg.page?.state)){
+       closeSwarm();byId("swarmHint").textContent="读取中断 · 点此重试";return;
+     }
+     swarmPage=msg.page.state==="refresh"?null:msg.page;swarmGuard();paintSwarm();
+   }
+   return;
+ }
  if(msg.type==="fish-pin-resolved"){
    if(pendingWatch!==msg.requested)return;
    pendingWatch=null;lastGood=null;
@@ -300,8 +389,12 @@ window.addEventListener("message",event=>{
    if(pendingWatch!==null&&msg.snapshot.watch!==pendingWatch)return;
    reloadButton.hidden=true;setupButton.hidden=true;modelButton.hidden=!profileAllowed;effortButton.hidden=modelButton.hidden||!hasPersonal;
    if(["waiting","ready"].includes(msg.snapshot.connection)){lastGood=msg.snapshot;present(msg.snapshot)}
-   else if(lastGood)present({...lastGood,connection:"stale",compatibility:msg.snapshot.compatibility||lastGood.compatibility,hint:msg.snapshot.hint||"正在重连，保留上次收到的进度。"});
-   else present(msg.snapshot);
+   else if(msg.snapshot.unassignedWait){lastGood=null;present({...msg.snapshot,partialTree:true,noDispatch:false,hint:"有待办归属尚未确认，请回 Kilo 核对。"})}
+   else if(msg.snapshot.roots?.some(r=>r.attention>0)){
+     lastGood=null;
+     present({...msg.snapshot,partialTree:true,noDispatch:false,hint:"目录中有待办，会话暂不可读。请回 Kilo 核对。"});
+   }
+   else {lastGood=null;present(msg.snapshot)}
  }else if(msg.type==="notice"){
    if(lastGood&&msg.reason==="lost"){reloadButton.hidden=true;present({...lastGood,connection:"stale",hint:"正在重连。以下保留上次收到的进度。"});}
    else showNotice(msg.title,msg.detail,msg.reload===true,msg.setup===true);

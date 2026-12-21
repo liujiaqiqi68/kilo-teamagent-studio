@@ -43,6 +43,14 @@ const work=async()=>{
  const verbose="shared/text\r\n"+JSON.stringify({name:"本地显示名",headers:{authorization:"secret_not_for_ui"},api:{url:"https://private.invalid"},capabilities:{input:{image:false}},variants:{"low":{},hidden:{disabled:true},"custom-fast":{reasoningEffort:"low"}}},null,2)+"\r\n";
  const rows=readRows(verbose);assert.deepEqual(rows[0].variants,["low","custom-fast"]);
  assert(!JSON.stringify(rows).includes("secret_not_for_ui")&&!JSON.stringify(rows).includes("private.invalid"));
+ const pinned={...base,review:"other/review"},prior={...pinned,effort:{lead:"low",vision:"deep",review:"high"}};
+ for(const variants of [undefined,[],["low","high"],["low"]]){
+   const keep=await picked([...catalog,{route:pinned.review,live:true,variants}],["保留当前个人档位"],[],pinned,prior,false);
+   await saveProfile({...pinned,effort:keep});
+   const stored=(await readProfile()).effort;
+   assert.equal(stored.review,variants?.length&&!variants.includes("high")?undefined:"high");
+   assert.equal(stored.lead,"low");assert.equal(stored.vision,"deep");
+ }
  const result={status:"PASS",previous_1_2_profile_readable:true,one_model_two_efforts:true,common_variants_intersection:true,unsupported_max_falls_back_to_model_default_for_new_team:true,cancel_at_last_step_unchanged:true,stale_window_write_rejected:true,no_network_or_secret_fields_in_picker_data:true};
  await fs.mkdir(lab.evidence(),{recursive:true});
  await fs.writeFile(path.join(lab.evidence(),"effort-regression.json"),JSON.stringify(result,null,2));console.log("Personal effort regression PASS");

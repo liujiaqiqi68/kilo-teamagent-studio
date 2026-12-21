@@ -1,7 +1,7 @@
 "use strict";
 const stageNodes=new Map(),rosterNodes=new Map();
 const issueStates=new Set(["approval","question","failed","retry","incomplete"]);
-const severity={approval:-2,question:-1,failed:0,retry:1,incomplete:2,busy:3,waiting:4,idle:5,finished:6,pastFailed:7,pastIncomplete:7,unknown:8};
+const severity={approval:-2,question:-1,failed:0,retry:1,incomplete:2,busy:3,offline:3.5,scheduled:3.6,waiting:4,idle:5,finished:6,pastFailed:7,pastIncomplete:7,unknown:8};
 function fleetBucket(row){
  const state=screenState(row);
  if(issueStates.has(state))return "risk";

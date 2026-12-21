@@ -9,7 +9,9 @@ lab.start(fileURLToPath(import.meta.url));
 const base=path.dirname(path.dirname(fileURLToPath(import.meta.url))),tmp=lab.scratch("pet-pages-"),profile=path.join(tmp,"profile"),out=lab.evidence();
 const wait=n=>new Promise(ok=>setTimeout(ok,n));
 async function until(f){for(let i=0;i<90;i++){const v=await f();if(v)return v;await wait(100)}throw Error("Expected browser condition was not observed");}
-const source=await fs.readFile(path.join(base,"extension","board.html"),"utf8");
+const custom=process.argv[3]==="--personal",prefix=custom?"personal-":"";
+const pages=path.join(base,"dist",custom?"personal":"");
+const source=await fs.readFile(path.join(custom?pages:path.join(base,"extension"),"board.html"),"utf8");
 const nonce="reviewFixture42",init='<script nonce="'+nonce+'">const sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m)});</script>';
 const board=path.join(tmp,"panel.html");await fs.writeFile(board,source.replaceAll("__SCRIPT_NONCE__",nonce).replace("</head>",init+"</head>"));
 const chrome=lab.program(process.argv[2],"chrome.exe");
@@ -26,7 +28,7 @@ try{
   const run=async expression=>{const r=await send("Runtime.evaluate",{expression,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result?.value;};
   const click=id=>run(`document.getElementById(${JSON.stringify(id)}).click()`);
   const post=async msg=>run(`window.postMessage(${JSON.stringify(msg)}, "*")`);
-  const shot=async name=>{const result=await send("Page.captureScreenshot",{format:"png",fromSurface:true});await fs.writeFile(path.join(out,name),Buffer.from(result.data,"base64"));};
+  const shot=async name=>{const result=await send("Page.captureScreenshot",{format:"png",fromSurface:true});await fs.writeFile(path.join(out,prefix+name),Buffer.from(result.data,"base64"));};
   await send("Page.enable");await fs.mkdir(out,{recursive:true});
   await send("Emulation.setDeviceMetricsOverride",{width:1100,height:870,deviceScaleFactor:1,mobile:false});
   await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"no-preference"}]});
@@ -52,7 +54,65 @@ try{
   assert(await run("document.getElementById('fishLeadSprite').getAnimations().some(a=>a.effect.getTiming().iterations===1)"));
   state.children[0].state="failed";await apply();await until(()=>run("document.getElementById('fishPanel').dataset.kind==='work'"));
   await click("fishDance");await run("document.getElementById('fishLeadSprite').getAnimations().forEach(a=>{a.pause();a.currentTime=400})");await shot("panel-manual-jump.png");
-  await send("Page.navigate",{url:pathToFileURL(path.join(base,"dist","TeamAgent-Companion.html")).href});
+  state.compatibility={status:"available",protocol:4,kiloVersion:"7.8.40",pendingCoverage:{approval:"events-only"}};
+  state.roots=[{...state.root,attention:0}];
+  for(const watch of ["",rid]){
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"waiting",unassignedWait:true,roots:[],children:[]}});
+    await until(()=>run("document.getElementById('fishPanel').dataset.kind==='unknown'"));
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"offline",roots:[],children:[]}});
+    await until(()=>run("document.getElementById('fishPanel').dataset.kind==='offline'"));
+    await post({type:"status",snapshot:{...state,watch,root:{...state.root,state:"finished"},noDispatch:true,children:[]}});
+    await until(()=>run("!document.getElementById('noDispatch').hidden"));
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"offline",roots:[],children:[]}});
+    await until(()=>run("document.getElementById('handoff').disabled"));
+    assert(await run("document.getElementById('noDispatch').hidden&&document.getElementById('observed').textContent==='—'"));
+    await post({type:"status",snapshot:{...state,watch,root:{...state.root,state:"finished"},noDispatch:true,children:[]}});
+    await until(()=>run("!document.getElementById('noDispatch').hidden"));
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"offline",unassignedWait:true,roots:[],children:[]}});
+    await until(()=>run("document.getElementById('handoff').disabled"));
+    assert(await run("document.getElementById('noDispatch').hidden&&document.getElementById('caption').textContent.includes('归属')"));
+    await post({type:"status",snapshot:{...state,watch,root:{...state.root,state:"finished"},noDispatch:true,children:[]}});
+    await until(()=>run("!document.getElementById('noDispatch').hidden"));
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"offline",roots:[{...state.root,attention:1}],children:[]}});
+    await until(()=>run("document.getElementById('handoff').disabled"));
+    assert(await run("document.getElementById('noDispatch').hidden&&document.getElementById('fishPanel').dataset.kind==='ask'"));
+    await post({type:"status",snapshot:{...state,watch,root:{...state.root,state:"approval"},roots:[{...state.root,attention:1}]}});
+    await until(()=>run("!document.getElementById('handoff').disabled"));
+    await post({type:"status",snapshot:{...state,watch,root:null,connection:"offline",roots:[],children:[]}});
+    await until(()=>run("document.getElementById('handoff').disabled"));
+    assert(await run("document.getElementById('attentionRoot').hidden&&!document.getElementById('rootSelect').textContent.includes('待处理')"));
+  }
+  await post({type:"status",snapshot:{...state,root:{...state.root,state:"finished"},roots:[{...state.root,attention:1}],partialTree:true,children:[],noDispatch:false}});
+  await until(()=>run("document.getElementById('observed').textContent==='待核'"));
+  assert(await run("document.getElementById('noDispatch').hidden&&document.getElementById('fishPanel').dataset.kind==='ask'"));
+  state.root.state="finished";state.children[0].state="finished";state.children.push({id:"ses_review0001",role:"review",parent:rid,state:"finished",title:"核验原始图片",model:"demo/visual"});
+  state.workflow={id:"visual-check",leadRoute:"demo/lead",state:"passed",reviewPending:true,dispatches:2,concurrency:2,maxDispatches:3,
+    auditStatus:"复核共用路由，需独立复核",tasks:[
+      {id:"image",agent:"teamagent-vision",state:"passed",reason:"已核对图中数据",route:"demo/visual"},
+      {id:"audit",agent:"teamagent-review",state:"passed",reviewPending:true,audit:{decision:"PASS"},route:"demo/visual",reviewRoutes:{shared:["image"],missing:[]}}
+    ]};
+  await apply();await until(()=>run("document.querySelector('.routeNote')?.textContent.includes('image')"));
+  await run("document.querySelector('#workflow summary').click();document.getElementById('workflow').scrollIntoView({block:'center',behavior:'instant'})");
+  assert(await run("document.querySelector('#workflow').open&&document.querySelector('#workflowOverview').textContent.includes('需独立复核')"));
+  assert(await run("!document.querySelector('#workflowOverview').textContent.includes('验收通过')&&document.querySelector('#workflowTasks').lastElementChild.textContent.includes('待独立复核')&&document.querySelector('#adapterWarning').textContent.includes('实时事件')"));
+  await shot("review-route.png");
+  await send("Emulation.setDeviceMetricsOverride",{width:385,height:750,deviceScaleFactor:1,mobile:false});
+  await run("document.querySelector('#workflow').scrollIntoView({block:'center',behavior:'instant'})");
+  assert(await run("document.documentElement.scrollWidth<=innerWidth+1"));
+  await shot("review-narrow.png");
+  state.workflow.tasks[1]={...state.workflow.tasks[1],route:"demo/reviewer",reviewPending:false,reviewRoutes:{shared:[],missing:[]}};
+  state.workflow.reviewPending=false;state.workflow.auditStatus="普通复核已返回";await apply();
+  await until(()=>run("document.getElementById('workflowOverview').textContent.includes('普通复核已返回')&&!document.querySelector('.routeNote')"));
+  assert(await run("document.getElementById('fishPanel').dataset.kind!=='verified'"));
+  await run("document.getElementById('rootSelect').value='"+rid+"';document.getElementById('rootSelect').dispatchEvent(new Event('change'))");
+  assert.deepEqual(await run("sent.at(-1)"),{type:"pin",id:rid});
+  await post({type:"status",snapshot:{...state,connection:"offline",watch:rid,root:null,roots:[],children:[]}});
+  await until(()=>run("document.getElementById('source').textContent==='连接中断'&&document.getElementById('rootSelect').value!==''"));
+  assert(await run("!document.getElementById('rootSelect').disabled&&['handoff','files','exportHandoff','decision'].every(id=>document.getElementById(id).disabled)"));
+  await run("document.getElementById('rootSelect').value='';document.getElementById('rootSelect').dispatchEvent(new Event('change'))");
+  assert.deepEqual(await run("sent.at(-1)"),{type:"pin",id:""});
+  await send("Emulation.setDeviceMetricsOverride",{width:1100,height:870,deviceScaleFactor:1,mobile:false});
+  await send("Page.navigate",{url:pathToFileURL(path.join(pages,"TeamAgent-Companion.html")).href});
   await until(()=>run("document.getElementById('demoMotion')?.naturalWidth===128"));
   await click("quiet");await click("dance");assert(await run("document.getElementById('speech').textContent.includes('跳起来')"));
   await click("sway");assert(await run("document.querySelector('.pet.lead canvas').getAnimations().some(a=>a.effect.getTiming().duration===1300)"));
@@ -66,6 +126,6 @@ try{
   assert(await run("document.getElementById('speech').textContent.includes('陪你跳')"));
   await click("cornerToggle");assert(await run("document.querySelector('#tank .pets .lead')!==null"));
   await click("dance");await run("document.querySelector('.pet.lead canvas').getAnimations().forEach(a=>{a.pause();a.currentTime=400})");await shot("demo-manual-jump.png");
-  await fs.writeFile(path.join(out,"pet-web-tests.json"),JSON.stringify({status:"PASS",chrome:true,realPointerDrag:{dx:Math.round(b.x-a.x),dy:Math.round(b.y-a.y)},historicalFailureCount:1,oldAlertGone:true,freshAlertAndAck:true,newQuestionVisible:true,quietManualJump:true,nativeActionRequest:"jump",differentJumpPoses:new Set(track).size,offlineDanceAndJump:true},null,2));
+  await fs.writeFile(path.join(out,prefix+"pet-web-tests.json"),JSON.stringify({status:"PASS",chrome:true,overlapVisible:true,narrowWidth:385,realPointerDrag:{dx:Math.round(b.x-a.x),dy:Math.round(b.y-a.y)},historicalFailureCount:1,oldAlertGone:true,freshAlertAndAck:true,newQuestionVisible:true,quietManualJump:true,nativeActionRequest:"jump",differentJumpPoses:new Set(track).size,offlineDanceAndJump:true},null,2));
   console.log("PASS actual Chrome controls, issued bridge command, true history, motion and drag",b.x-a.x,b.y-a.y);
 }finally{ws?.close();if(child.exitCode===null)child.kill();}

@@ -5,9 +5,11 @@ const crypto=require("node:crypto");
 const {readPair,routeOK}=require("./personal.cjs");
 const path = require("node:path");
 const {fileURLToPath}=require("node:url");
-const {planSummary,registerNativePlan,registerIntent,recordNativeChild,runWorkflow,validatePlan,ledgerFile,readLedger,summary,bytesAt,validSession,MAX_PLAN,imagePath}=require("./workflow.cjs");
+const {planSummary,registerNativePlan,registerIntent,recordNativeChild,runWorkflow,validatePlan,ledgerFile,readLedger,resumable,summary,bytesAt,validSession,MAX_PLAN,imagePath,reviewVerdict}=require("./workflow.cjs");
 
 const normalize = name => {
+  if(typeof name!=="string"||!path.isAbsolute(name)||(process.platform==="win32"&&path.parse(name).root.length<2))
+    throw Error("Absolute project directory required");
   const value=fs.realpathSync.native(name);
   return process.platform==="win32"?value.toLowerCase():value;
 };
@@ -142,40 +144,138 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
   async function primary(ctx) {
     if(!validSession(ctx?.sessionID) || (ctx.agent && ctx.agent!=="teamagent"))throw Error("请从 Teamagent 主会话运行");
     const current=await request(client.session,"get",{path:{id:ctx.sessionID}});
-    if(current.id!==ctx.sessionID || current.parentID || !current.directory || normalize(current.directory)!==normalize(root))
+    if(current.id!==ctx.sessionID || current.parentID || current.time?.archived || !current.directory || normalize(current.directory)!==normalize(root))
       throw Error("当前会话与本项目主会话不符");
     const messages=await request(client.session,"messages",{path:{id:ctx.sessionID},query:{limit:8}});
     const assistant=messages.find(m=>m.info?.id===ctx.messageID&&m.info.role==="assistant")?.info;
     if(assistant?.agent!=="teamagent")throw Error("无法核对本次调用的 Teamagent 主控身份");
     return {current,assistant,taskContext:await userContext(ctx.sessionID,assistant,messages)};
   }
-  async function adapterFor(ctx,primaryInfo,plan) {
-    for (const name of ["create","prompt","abort","get","messages","children"]) if(typeof client.session?.[name]!=="function")
-      throw Error("当前 Kilo 缺少受控派单需要的 "+name+" 接口");
-    const agents=await request(client.app,"agents");
-    if(!Array.isArray(agents))throw Error("Kilo 岗位清单不可读取");
-    const lead=agents.find(a=>a.name==="teamagent");
-    if(!Array.isArray(lead?.permission))throw Error("Kilo 未返回主控的有效岗位授权");
-    const extra=primaryInfo.current.permission ?? [];
-    if(!Array.isArray(extra))throw Error("当前会话的权限格式尚未验证");
-    if(extra.some(r=>r.action==="ask"))throw Error("当前会话设置了逐次批准。请在原会话确认受影响的步骤；受控流程未创建子会话");
-    const rules=[...lead.permission,...extra];
-    const roles=new Map();
-    const leadRoute=routeText(primaryInfo.assistant);
-    const enforceReviewDiversity=plan.requireDifferentReview || !await sameModelConfirmed(leadRoute);
-    for(const task of plan.tasks){
-      const role=agents.find(a=>a.name===task.agent);
-      if(!role||!["subagent","all"].includes(role.mode)||!permitted(rules,task.agent))
-        throw Error("该主控未获准直接委派岗位 "+task.agent+"，请在项目岗位权限中核对");
-      if(enforceReviewDiversity && task.agent==="teamagent-review" &&
-        (!leadRoute || !routeText(role.model) || routeText(role.model)===leadRoute))
-        throw Error("计划要求不同复核路由，请在「我的模型」选择另一条复核路由");
-      roles.set(task.agent,role);
+  async function turnMessages(id,messageID){
+    for(const limit of [16,64,256,1024,4096]){
+      const messages=await request(client.session,"messages",{path:{id},query:{limit}});
+      if(!Array.isArray(messages))throw Error("会话消息格式不可核对");
+      if(messages.length<limit||messages.some(m=>m.info?.id===messageID&&m.info.role==="user"))return messages;
     }
-    const config=await request(client.config,"get");
-    const primaryTools=Array.isArray(config.experimental?.primary_tools)?config.experimental.primary_tools.filter(t=>typeof t==="string"):[];
-    const alwaysDeny=["task","question","suggest","agent_manager","teamagent_run","teamagent_status","teamagent_plan",...primaryTools];
+    throw Error("未能完整定位该次派工的消息范围");
+  }
+  // Check the entire segment as well as linked messages. Filtering by parentID
+  // alone silently discards malformed or misattributed intermediate tool turns.
+  function intactTurn(messages,id,user,valid){
+    const start=messages.findIndex(m=>m.info?.role==="user"&&m.info.sessionID===id&&m.info.id===user);
+    if(start<0)return false;
+    let closed=false;
+    for(let i=0;i<messages.length;i++){
+      const m=messages[i],info=m?.info;
+      if(i===start)continue;
+      if(info?.role==="user"&&info.id===user)return false;
+      if(i>start&&info?.role==="user"&&info.sessionID===id&&info.id)closed=true;
+      if(i<start||closed){
+        if(info?.parentID===user)return false;
+      }else if(!valid(m))return false;
+    }
+    return true;
+  }
+  async function adapterFor(ctx,primaryInfo,plan) {
+    const roles=new Map(),leadRoute=routeText(primaryInfo.assistant);
+    const extra=primaryInfo.current.permission??[];
+    let config,lead,rules,alwaysDeny,initialPolicies,enforceReviewDiversity;
     const activeModel={providerID:primaryInfo.assistant.providerID,modelID:primaryInfo.assistant.modelID};
+    // Do not retain credentials or model configuration. Compare only the effective
+    // fields used to authorize and route the dispatch to this role.
+    // Permission arrays are ordered rules. Only sort object keys within them.
+    const canonical=(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?
+      Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v;
+    const policy=(master,session,role,cfg)=>sha(JSON.stringify([master?.permission,session?.permission??[],
+      role?.name,role?.mode,role?.permission,role?select(role,cfg):null,cfg?.experimental?.primary_tools],canonical));
+    // Collect already-submitted replies before consulting the current dispatch policy.
+    let originalLead=leadRoute;
+    async function prepare(frozenLead){
+      originalLead=frozenLead||leadRoute;
+      await sandboxIsOff();
+      for (const name of ["create","prompt","abort","get","messages","children"]) if(typeof client.session?.[name]!=="function")
+        throw Error("当前 Kilo 缺少受控派单需要的 "+name+" 接口");
+      const agents=await request(client.app,"agents");
+      if(!Array.isArray(agents))throw Error("Kilo 岗位清单不可读取");
+      lead=agents.find(a=>a.name==="teamagent");
+      if(!Array.isArray(lead?.permission))throw Error("Kilo 未返回主控的有效岗位授权");
+      if(!Array.isArray(extra))throw Error("当前会话的权限格式尚未验证");
+      rules=[...lead.permission,...extra];
+      if(plan.requireDifferentReview){
+        const parent=primaryInfo.assistant.parentID;
+        const recent=await turnMessages(ctx.sessionID,parent);
+        const valid=intactTurn(recent,ctx.sessionID,parent,m=>m?.info?.role==="assistant"&&
+          m.info.parentID===parent&&m.info.sessionID===ctx.sessionID&&m.info.agent==="teamagent"&&routeText(m.info)===leadRoute);
+        const turn=recent.filter(m=>m.info?.role==="assistant"&&m.info.parentID===parent);
+        if(!valid||!leadRoute||!turn.some(m=>m.info.id===ctx.messageID)||
+          turn.some(m=>m.info.sessionID!==ctx.sessionID||m.info.agent!=="teamagent"||routeText(m.info)!==leadRoute))
+          throw Error("主控同一轮存在路由变更或记录不全，未派单。请在固定主控模型后重新复核。");
+      }
+      enforceReviewDiversity=plan.requireDifferentReview || !await sameModelConfirmed(leadRoute);
+      for(const task of plan.tasks){
+        const role=agents.find(a=>a.name===task.agent);
+        roles.set(task.agent,role);
+      }
+      config=await request(client.config,"get");
+      const primaryTools=Array.isArray(config.experimental?.primary_tools)?config.experimental.primary_tools.filter(t=>typeof t==="string"):[];
+      alwaysDeny=["task","question","suggest","agent_manager","teamagent_run","teamagent_status","teamagent_plan",...primaryTools];
+      initialPolicies=new Map();
+    }
+    function initialPolicy(task){
+      const key=task.agent;
+      if(!initialPolicies.has(key))initialPolicies.set(key,policy(lead,primaryInfo.current,roles.get(key),config));
+      return initialPolicies.get(key);
+    }
+    // The current profile controls new sends only. A historical receipt is judged
+    // against the frozen route recorded before that original send.
+    function dispatchRole(task){
+      const role=roles.get(task.agent);
+      if(extra.some(r=>r.action==="ask")||!role||!["subagent","all"].includes(role.mode)||!permitted(rules,task.agent))
+        throw Error("该主控未获准直接委派岗位 "+task.agent+"，请在项目岗位权限中核对");
+      if(enforceReviewDiversity&&task.agent==="teamagent-review"&&
+        (!leadRoute||!routeText(role.model)||routeText(role.model)===leadRoute))
+        throw Error("计划要求不同复核路由，请在「我的模型」选择另一条复核路由");
+      return role;
+    }
+    async function authorized(task,ticket){
+      try{
+        // The provider directory can take time to load. Read it before the final
+        // policy snapshot, never between a policy decision and the first prompt.
+        const visual=ticket&&(task.kind==="vision"||ticket.required.some(imagePath));
+        const model=visual?select(roles.get(task.agent)).model:null;
+        const directoryImage=visual?await capability(model,{}):null;
+        const cfg=await request(client.config,"get");
+        const [list,current]=await Promise.all([request(client.app,"agents"),
+          request(client.session,"get",{path:{id:ctx.sessionID}})]);
+        if(current.id!==ctx.sessionID||current.parentID||current.time?.archived||!current.directory||normalize(current.directory)!==normalize(root))return false;
+        if(!Array.isArray(list)||!list.length)return null;
+        const master=list.find(a=>a.name==="teamagent"),role=list.find(a=>a.name===task.agent);
+        if(!master||!role)return null;
+        if(policy(master,current,role,cfg)!==initialPolicy(task))return false;
+        // A strict review constrains the entire live plan, even before the
+        // first producer starts. Compare the roster just read, not only its job.
+        if(plan.requireDifferentReview)for(const [name,digest] of initialPolicies){
+          const matches=list.filter(a=>a.name===name);
+          if(!matches.length)return null;
+          if(matches.length!==1||policy(master,current,matches[0],cfg)!==digest)return false;
+        }
+        if(!permitted([...master.permission,...(current.permission??[])],task.agent))return false;
+        if(visual){
+          const inputs=cfg.provider?.[model.providerID]?.models?.[model.modelID]?.modalities?.input;
+          const declared=Array.isArray(inputs)?inputs.includes("image"):null;
+          if(directoryImage===false||declared===false)return "image-unavailable";
+          if(directoryImage!==true&&declared!==true)return "image-probe";
+        }
+        if(task.agent==="teamagent-review"){
+          const review=routeText(select(role,cfg).model);
+          if((review===leadRoute||review===originalLead)&&
+             (plan.requireDifferentReview||!await sameModelConfirmed(review)))return false;
+        }
+        // Complete the policy checks before checking the live prompt target.
+        await sandboxIsOff();
+        return true;
+      }catch(error){return error?.code==="TEAMAGENT_SANDBOX_ON"?"sandbox-on":null}
+    }
     async function sandboxIsOff(){
       if(!await teamAgentActive().catch(()=>false))throw Error("项目登记已撤销，已停止派发新任务");
       let reply;
@@ -183,10 +283,10 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         if(typeof client.sandbox?.status==="function")reply=await client.sandbox.status({path:{sessionID:ctx.sessionID},query:{directory:root}});
         else if(typeof client._client?.get==="function")reply=await client._client.get({url:"/session/{sessionID}/sandbox",path:{sessionID:ctx.sessionID},query:{directory:root}});
       }catch{}
-      if(typeof reply?.data?.enabled!=="boolean"||reply.error)throw Error("无法核对本会话的 Kilo 沙箱状态，请使用 Kilo 原生 task 派单");
-      if(reply.data.enabled)throw Error("本会话启用了 Kilo 沙箱，请用原生 task 派单以继承其隔离策略");
+      if(typeof reply?.data?.enabled!=="boolean"||reply.error)
+        throw Object.assign(Error("无法核对 Kilo 沙箱状态。未派单，请在原会话重试。"),{code:"TEAMAGENT_SANDBOX_UNKNOWN"});
+      if(reply.data.enabled)throw Object.assign(Error("本会话启用了 Kilo 沙箱，请用原生 task 派单以继承其隔离策略"),{code:"TEAMAGENT_SANDBOX_ON"});
     }
-    await sandboxIsOff();
     function permissionFor(role){
       // A positive grant from the parent must never grant a tool the child role denied.
       const inherited=extra.filter(r=>r.action==="deny");
@@ -211,25 +311,24 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
       return [{permission:"*",pattern:"*",action:"deny"},...readRules];
 
     }
-    function select(role){
+    function select(role,settings=config){
       let configured;
-      if(!routeText(role.model)&&config.subagent_model){
-        const route=config.subagent_model,slash=typeof route==="string"?route.indexOf("/"):-1;
+      if(!routeText(role.model)&&settings.subagent_model){
+        const route=settings.subagent_model,slash=typeof route==="string"?route.indexOf("/"):-1;
         if(slash<=0)throw Error("Kilo 子代理默认模型使用自定义简称，请在岗位绑定完整路由或使用原生 task");
         configured={providerID:route.slice(0,slash),modelID:route.slice(slash+1)};
       }
       const model=routeText(role.model)?role.model:configured||activeModel;
       if(!routeText(model))throw Error("无法核对本次派工模型");
-      const variant=config.subagent_variant_overrides?.[routeText(model)] ||
-        (routeText(role.model)?role.variant:configured?config.subagent_variant:primaryInfo.assistant.variant);
+      const variant=settings.subagent_variant_overrides?.[routeText(model)] ||
+        (routeText(role.model)?role.variant:configured?settings.subagent_variant:primaryInfo.assistant.variant);
       return {model,...(typeof variant==="string"&&variant?{variant}:{})};
     }
-    const modelIndex=new Map();
-    async function capability(model){
+    async function capability(model,settings=config){
+      const modelIndex=new Map();
       const ref=routeText(model);
-      const cfg=config.provider?.[model.providerID]?.models?.[model.modelID];
+      const cfg=settings.provider?.[model.providerID]?.models?.[model.modelID];
       if(Array.isArray(cfg?.modalities?.input)&&!cfg.modalities.input.includes("image"))return false;
-      if(modelIndex.has(ref))return modelIndex.get(ref);
       try{
         const data=await request(client.provider,"list"),entries=data.all||data.providers||[];
         for(const provider of entries){
@@ -239,25 +338,49 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
       }catch{}
       return modelIndex.get(ref)??(Array.isArray(cfg?.modalities?.input)?cfg.modalities.input.includes("image"):null);
     }
-    async function turnMessages(id,messageID){
-      for(const limit of [16,64,256,1024,4096]){
-        const messages=await request(client.session,"messages",{path:{id},query:{limit}});
-        if(!Array.isArray(messages))throw Error("子会话消息格式不可核对");
-        if(messages.length<limit || messages.some(m=>m.info?.id===messageID&&m.info.role==="user"))
-          return messages;
-      }
-      throw Error("未能完整定位该次派工的消息范围");
-    }
+    const receiptDigest=m=>{
+      const i=m?.info;
+      return i?.id?sha(JSON.stringify([i.id,i.sessionID,i.parentID,i.role,i.agent,i.finish,!!i.error,
+        routeText(i),i.variant,i.time?.created,i.time?.completed,!!i.summary,publicText(m),
+        (m.parts||[]).filter(p=>p.type==="tool").map(p=>[p.tool,p.callID,p.state])],canonical)):"";
+    };
     async function answer(id,task,messageID,ticket,provided){
+      // A direct negative decision remains a stop even if the journal
+      // temporarily fails. Retrying a lookup cannot silently turn it into PASS.
+      if(provided&&ticket?.review){
+        const direct=finished(provided,task.agent,messageID);
+        if(direct.state!=="finished"||provided.info.sessionID!==id||!provided.info.id)return {state:"conflict"};
+        const audit=reviewVerdict(direct.text,task.id,[...ticket.required,...task.dependsOn.map(k=>"task:"+k)]);
+        if(audit.decision!=="PASS")return {state:"conflict",audit};
+      }
       const messages=await turnMessages(id,messageID);
       if(!messages.length)return {state:"empty"};
       const start=messages.findIndex(m=>m.info?.role==="user"&&m.info.id===messageID&&m.info.sessionID===id);
       if(start<0)return {state:"unknown"};
       const turn=messages.filter(m=>m.info?.sessionID===id&&m.info.role==="assistant"&&m.info.parentID===messageID&&m.info.agent===task.agent);
-      if(provided?.info?.sessionID===id && provided.info.parentID===messageID && provided.info.agent===task.agent && !turn.some(m=>m.info.id===provided.info.id))turn.push(provided);
+      // A terminal direct response and the journal must agree. Never choose
+      // one side of a conflicting decision, even after process recovery.
+      const snapshots=new Map();
+      for(const m of provided?[...turn,provided]:turn){
+        const i=m.info;
+        if(!i?.id)return {state:"conflict"};
+        const value=receiptDigest(m);
+        if(snapshots.has(i.id)&&snapshots.get(i.id)!==value)return {state:"conflict"};
+        snapshots.set(i.id,value);
+      }
+      if(provided&&!turn.some(m=>m.info.id===provided.info.id))return {state:"unknown"};
       turn.sort((a,b)=>(a.info.time?.created||0)-(b.info.time?.created||0)||String(a.info.id).localeCompare(String(b.info.id)));
       const result=finished(turn.at(-1),task.agent,messageID);
+      if(provided&&turn.at(-1)?.info?.id!==provided.info.id)return {state:"conflict"};
       if(result.state==="finished"){
+        result.receiptDigest=receiptDigest(turn.at(-1));
+        // Include the read/tool messages, not just the final answer. Check the immediate
+        // prompt reply as well, even when an SDK listing already contains the same id.
+        // The frozen dispatch route is compared by outcome. Recovery may use a newer profile.
+        const expected=result.route;
+        const valid=m=>m?.info?.role==="assistant"&&m.info.sessionID===id&&m.info.parentID===messageID&&
+          m.info.agent===task.agent&&routeText(m.info)===expected;
+        result.turnRouteVerified=turn.every(valid)&&intactTurn(messages,id,messageID,valid)&&(!provided||valid(provided));
         result.finalText=result.text;
         result.text=turn.map(publicText).filter(Boolean).join("\n\n");
         const end=messages.findIndex((m,i)=>i>start&&m.info?.role==="user"&&!(m.parts||[]).some(p=>p.type==="compaction"));
@@ -267,20 +390,38 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
       return result;
     }
     const parent=ctx.sessionID;
+    async function currentChild(id,role){
+      const child=await request(client.session,"get",{path:{id}});
+      if(child.id!==id||child.parentID!==parent||child.time?.archived||
+         typeof child.directory!=="string"||!path.isAbsolute(child.directory)||normalize(child.directory)!==normalize(root))return false;
+      if(role&&!Array.isArray(child.permission))return "missing";
+      if(role&&JSON.stringify(child.permission,canonical)!==JSON.stringify(permissionFor(role),canonical))return "changed";
+      return true;
+    }
     const childTitle=(t,key)=>plan.id+" / "+t.id+" [TA-"+key+"] (@"+t.agent+" subagent)";
     return {
-      leadRoute,enforceReviewDiversity,taskContext:primaryInfo.taskContext,
+      prepare,leadRoute,leadTurnVerified:plan.requireDifferentReview===true,tracksSubmission:true,
+      get enforceReviewDiversity(){return enforceReviewDiversity},taskContext:primaryInfo.taskContext,
       async preflight(task,ticket){
         if(task.kind==="vision" || ticket.required.some(imagePath)){
           const canSee=await capability(select(roles.get(task.agent)).model);
-          if(canSee!==true)return canSee===false?"该视觉岗位的 Kilo 路由标为不接收图像":"该路由尚未声明图像输入，请先在 Kilo 核对";
+          if(canSee!==true)return canSee===false?"该视觉岗位的 Kilo 路由标为不接收图像":{retryImage:true};
         }
         return "";
       },
-      expectedRoute:task=>routeText(select(roles.get(task.agent)).model),
+      expectedRoute:task=>{
+        const role=dispatchRole(task);
+        if(plan.requireDifferentReview)initialPolicy(task);
+        return routeText(select(role).model);
+      },
+      policyDigest:initialPolicy,
       expectedVariant:task=>select(roles.get(task.agent)).variant,
-      async create(task,key){
-        await sandboxIsOff();
+      async create(task,key,active,begin){
+        const ready=await authorized(task);
+        if(ready==="sandbox-on")return {state:ready};
+        if(!ready)return {state:ready===null?"probe-unavailable":"policy-changed"};
+        if(active&&!active())throw Error("派单已取消或超时");
+        begin?.();
         const child=await request(client.session,"create",{body:{parentID:parent,agent:task.agent,title:childTitle(task,key),
           permission:permissionFor(roles.get(task.agent))}});
         if(!validSession(child.id)||child.parentID!==parent||!child.directory||normalize(child.directory)!==normalize(root))
@@ -292,18 +433,38 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         const matches=Array.isArray(list)?list.filter(c=>c.title===childTitle(task,key)&&c.parentID===parent&&c.directory&&normalize(c.directory)===normalize(root)):[];
         return matches.length===1?matches[0].id:null;
       },
-      async prompt(id,task,messageID,ticket){
-        await sandboxIsOff();
-        const role=roles.get(task.agent);
+      async prompt(id,task,messageID,ticket,stillValid,begin,capture){
+        const ready=await authorized(task,ticket);
+        if(ready==="image-unavailable"||ready==="image-probe"||ready==="sandbox-on")return {state:ready};
+        if(!ready)return {state:ready===null?"probe-unavailable":"policy-changed"};
+        const role=dispatchRole(task);
         const body={messageID,agent:task.agent,...select(role),parts:[{type:"text",text:taskPrompt(task,ticket)}]};
-        return answer(id,task,messageID,ticket,await request(client.session,"prompt",{path:{id},body}));
+        try{
+          const target=await currentChild(id,role);
+          if(target==="missing")return {state:"unverified-child"};
+          if(target==="changed")return {state:"policy-changed"};
+          if(!target)return {state:"target-changed"};
+        }
+        catch{return {state:"probe-unavailable"}}
+        // Kilo has no atomic parent/child precondition on prompt. Re-read the
+        // mutable parent after the child lookup and fail closed on any change.
+        try{
+          const leadNow=await request(client.session,"get",{path:{id:parent}});
+          if(leadNow.id!==parent||leadNow.time?.archived||leadNow.parentID||!leadNow.directory||
+             normalize(leadNow.directory)!==normalize(root)||policy(lead,leadNow,role,config)!==initialPolicy(task))
+            return {state:"policy-changed"};
+        }catch{return {state:"probe-unavailable"}}
+        if(stillValid&&!stillValid())return {state:"invalidated"};
+        begin?.();
+        const response=await request(client.session,"prompt",{path:{id},body});
+        capture(receiptDigest(response));
+        return answer(id,task,messageID,ticket,response);
       },
       async lookup(id,task,messageID,ticket){
-        const child=await request(client.session,"get",{path:{id}});
-        if(child.id!==id||child.parentID!==parent||!child.directory||normalize(child.directory)!==normalize(root))return {state:"unknown"};
+        if(!await currentChild(id))return {state:"unknown"};
         return answer(id,task,messageID,ticket);
       },
-      abort:id=>request(client.session,"abort",{path:{id}})
+      abort:async id=>{if(await currentChild(id))return request(client.session,"abort",{path:{id}})}
     };
   }
   async function beforeTool(input,output){
@@ -356,7 +517,7 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         const scope=await primary(ctx);
         const status=statusOf(root,ctx.sessionID);
         return JSON.stringify({attachments:scope.taskContext.attachments||[],planPath:planPath(ctx.sessionID),workflow:status,plan:planSummary(ledgerFile(root,ctx.sessionID)),
-          instructions:"主控按独立交付尽量并行。任务填写 id、kind 或 agent、prompt、dependsOn；inputs 是需亲自完整读取的相对路径。kind 可为 planning、vision、implementation、frontend、review。vision 需要原图 inputs。用户附件要用原始文件作 inputs，内嵌附件按 SHA 匹配；只有聊天附件时请用户将原件放入项目。实现岗位填写 checks。原始派工文本和上游公开成果自动随任务转交，sharedContext 可写前序已确认的完整约束。正式复核须经证据核对及结构化 PASS。现有流程用原会话恢复。"});
+          instructions:"主控按独立交付尽量并行。任务填写 id、kind 或 agent、prompt、dependsOn；inputs 是需亲自完整读取的相对路径。kind 可为 planning、vision、implementation、frontend、review。vision 需要原图 inputs。用户附件要用原始文件作 inputs，内嵌附件按 SHA 匹配。只有聊天附件时请用户将原件放入项目。实现岗位填写 checks。原始派工文本和上游公开成果自动随任务转交，sharedContext 可写前序已确认的完整约束。正式放行设 requireDifferentReview 为 true。复核路由须区别于主控及相关的全部上游执行岗位，独立核对证据并返回结构化 PASS。共用路由或路由不明时不得宣称独立复核通过。不同路由仍可能指向同一模型。现有流程用原会话恢复。"});
       }
     },
     teamagent_run:{
@@ -365,7 +526,7 @@ function createWorkflowTools(client,root,teamAgentActive=async()=>true) {
         const scope=await primary(ctx);
         const file=ledgerFile(root,ctx.sessionID);
         const existing=readLedger(file);
-        if(existing && existing.protocol!==2)return JSON.stringify(summary(existing));
+        if(existing&&!resumable(existing))return JSON.stringify(summary(existing));
         let raw;
         try { raw=JSON.parse(bytesAt(root,planPath(ctx.sessionID),MAX_PLAN).toString("utf8").replace(/^\uFEFF/,"")); }
         catch(e) {

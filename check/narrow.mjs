@@ -47,7 +47,7 @@ if(process.argv.includes("--source")){
   const data=await fs.readFile(path.join(root,"src/ui",name),"utf8");
   source=source.replace("/*__"+marker+"__*/",()=>data);
  }
-}else source=await fs.readFile(path.join(root,"extension/board.html"),"utf8");
+}else source=await fs.readFile(path.join(root,process.argv.includes("--personal")?"dist/personal/board.html":"extension/board.html"),"utf8");
 source=source.replaceAll("__SCRIPT_NONCE__",nonce);
 const file=path.join(tmp,"panel.html");await fs.writeFile(file,source.replace("</head>",setup+"</head>").replace("</body>",live+"</body>"));
 const chrome=lab.program(process.argv[2],"chrome.exe");
@@ -128,6 +128,54 @@ try{
    await until(()=>evaluate("!document.querySelector('#decisionDialog').open&&document.querySelector('#decision').disabled&&document.querySelector('#adapterWarning').textContent.includes('不可用')"));
    await post({type:"status",snapshot:state});await until(()=>evaluate("!document.querySelector('#decision').disabled"));
   }else await screenshot(width===1200?"panel-preview.png":"layout-"+width+".png");
+  if(process.argv.includes("--swarm")){
+    const model=structuredClone(state);model.root.state="scheduled";model.roots[0].state="scheduled";model.roots[1].attention=0;
+    model.children[0].state="offline";model.children[0].tool="board_post";model.children[0].updated=sampled;
+    model.compatibility={status:"available",protocol:4,kiloVersion:"7.8.32"};
+    await post({type:"status",snapshot:model});await until(()=>evaluate("document.querySelector('#bayStatus').textContent==='已定时'"));
+    assert.deepEqual(await evaluate("['observed','working','done','failed'].map(k=>document.getElementById(k).textContent)"),["4","1","2","0"]);
+    assert(await evaluate("document.querySelector('#adapterWarning').textContent.includes('SDK 观测可用')&&document.querySelector('#signal').textContent.includes('会话离线')"));
+    await evaluate("document.querySelector('#swarmTitle').click()");
+    const ticket=await evaluate("window.testEvents.at(-1).ticket");
+    assert.match(ticket,/^[a-f0-9-]{36}$/);
+    assert.deepEqual(await evaluate("window.testEvents.at(-1)"),{type:"swarm-watch",id:idA,ticket});
+    const packet={type:"swarm-page",id:idA,ticket,page:{state:"ready",revision:4,more:false,rows:[
+      {from:"独立复核",to:"主控",at:sampled,kind:"RESULT",reply:true,body:"已核对 12 个组件，窄屏下的工具栏还有一处换行。"},
+      {from:"网页实现",to:"视觉核对",at:sampled-81000,kind:"ASK",body:"请确认 360 像素宽度下，导出按钮是否仍然可见。"},
+      {from:"主控",to:"全体",at:sampled-185000,kind:"INFO",body:"本轮先核对布局，再检查交互。请附上复现步骤。"}
+    ]}};
+    await post(packet);await until(()=>evaluate("document.querySelectorAll('#swarmList li').length===3"));
+    assert(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
+    await evaluate("document.querySelector('#swarm').scrollIntoView({block:'center'})");await wait(280);
+    await screenshot((process.argv.includes("--personal")?"personal-":"")+"swarm-"+width+".png");
+    const clickTab=k=>evaluate("document.querySelector('[data-view="+k+"]').click()");
+    await clickTab("focus");assert(await evaluate("document.querySelectorAll('#swarmList li').length===1&&document.querySelector('#swarmList').innerText.includes('导出按钮')"));
+    await clickTab("tools");assert(await evaluate("document.querySelector('#swarmList').innerText.includes('board_post')"));
+    await clickTab("all");
+    await post({...packet,id:idB,page:{state:"ready",rows:[]}});await wait(100);
+    assert.equal(await evaluate("document.querySelectorAll('#swarmList li').length"),3);
+    await post({...packet,page:{state:"ready",rows:[{...packet.page.rows[0],body:"<img src=x onerror=alert(1)>"}]}});
+    await until(()=>evaluate("document.querySelector('#swarmList').innerText.includes('<img')&&!document.querySelector('#swarmList img')"));
+    await post({...packet,page:{state:"unavailable"}});
+    await until(()=>evaluate("document.querySelector('#swarmFeed').hidden&&!document.querySelector('#swarmList').childElementCount"));
+    assert.deepEqual(await evaluate("window.testEvents.at(-1)"),{type:"swarm-watch",id:""});
+    await post(packet);await wait(80);assert(await evaluate("!document.querySelector('#swarmList').childElementCount"));
+    await evaluate("document.querySelector('#swarmTitle').click()");
+    await post(packet);await post({...packet,page:{state:"unavailable"}});await wait(80);
+    assert(await evaluate("!document.querySelector('#swarmFeed').hidden&&!document.querySelector('#swarmList').childElementCount"));
+    packet.ticket=await evaluate("window.testEvents.at(-1).ticket");assert.notEqual(packet.ticket,ticket);
+    await post({...packet,page:{state:"unsupported"}});await until(()=>evaluate("!document.querySelector('#swarmList').childElementCount&&document.querySelector('#swarmInfo').textContent.includes('接口')"));
+    await post(packet);await until(()=>evaluate("document.querySelectorAll('#swarmList li').length===3"));
+    await post({type:"swarm-dismiss"});
+    await until(()=>evaluate("document.querySelector('#swarmFeed').hidden&&!document.querySelector('#swarmList').childElementCount"));
+    await evaluate("document.querySelector('#swarmTitle').click()");
+    packet.ticket=await evaluate("window.testEvents.at(-1).ticket");
+    await post(packet);await until(()=>evaluate("document.querySelectorAll('#swarmList li').length===3"));
+    await post({type:"status",snapshot:{...model,root:{...model.root,id:idB},watch:idB}});
+    await until(()=>evaluate("document.querySelector('#swarmFeed').hidden&&!document.querySelector('#swarmList').childElementCount"));
+    await post({type:"status",snapshot:state});await until(()=>evaluate("!document.querySelector('#attentionRoot').hidden"));
+    await evaluate("window.scrollTo(0,0)");
+  }
   await evaluate("document.querySelector('#attentionRoot').click()");
   const action=await evaluate("window.testEvents.at(-1)");
   assert.deepEqual(action,{type:"pin",id:idB});

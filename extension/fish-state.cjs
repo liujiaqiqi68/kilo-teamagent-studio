@@ -12,13 +12,15 @@ function recentIssues(s, children, includeSeen=false) {
     // A genuine message ID names that same turn across polls, reconnects and late completion.
     const stableTurn=type==="member"&&typeof identity==="string"&&/^msg_[\w-]{1,120}$/.test(identity);
     const eventAt=Number.isSafeInteger(source?.issueEventAt)&&source.issueEventAt>0?source.issueEventAt:0;
-    const eventKey=eventAt?JSON.stringify([s.root.id,type,id,"sdk",eventAt]):"";
+    const signature=eventAt&&/^[a-f0-9]{32}$/.test(source?.issueSignature||"")?source.issueSignature:"";
+    const eventId=signature||eventAt;
+    const eventKey=eventAt?JSON.stringify([s.root.id,type,id,"sdk",eventId]):"";
     const owner=typeof source?.issueUser==="string"&&/^msg_[\w-]{1,120}$/.test(source.issueUser)?
       JSON.stringify([s.root.id,type,id,"owner",source.issueUser]):"";
-    const event=stableTurn?["turn",identity]:eventKey?["sdk",eventAt]:["time",state,stamp,identity||""];
+    const event=stableTurn?["turn",identity]:eventKey?["sdk",eventId]:["time",state,stamp,identity||""];
     const turnKey=stableTurn?JSON.stringify([s.root.id,type,id,...event]):"";
-    const key=stableTurn&&eventAt?JSON.stringify([s.root.id,type,id,...event,eventAt]):JSON.stringify([s.root.id,type,id,...event]);
-    if (!seen.has(key)) alerts.push({type,id,state,stamp,key,stableTurn,turnKey,eventAt,eventKey,owner,started:source?.issueStart,ended:source?.ended});
+    const key=stableTurn&&eventAt?JSON.stringify([s.root.id,type,id,...event,eventId]):JSON.stringify([s.root.id,type,id,...event]);
+    if (!seen.has(key)) alerts.push({type,id,state,stamp,key,stableTurn,turnKey,eventAt,eventKey,signature,owner,started:source?.issueStart,ended:source?.ended});
   }
   for (const row of [s.root, ...children]) {
     if (row.state === "failed" || row.state === "incomplete")
@@ -36,6 +38,13 @@ function recentIssues(s, children, includeSeen=false) {
 // All input comes from the current board after its session filter and child de-duplication.
 function fishReading(s, children) {
   const base = {kind:"wait", label:"等团队", speech:"我在这里。开一个 Teamagent 任务，我就跟着它走。", count:"", target:null, root:"", flow:"", observed:false};
+  // The project catalogue can have a verified pending request even when
+  // reading that team's messages fails. Do not attribute it to a different root.
+  const catalogueAsk={...base,kind:"ask",label:"还有待办",speech:"协作舱有任务等你处理。请回 Kilo 核对待办。"};
+  const hasWait=s?.roots?.some(r=>r.attention>0);
+  if(hasWait&&["waiting","offline"].includes(s.connection))return catalogueAsk;
+  if(s?.unassignedWait&&!hasWait)return {...base,kind:"unknown",label:"待办归属待核",speech:"有待办还没确认属于哪个项目，请回 Kilo 核对。"};
+  if(s?.lostWait&&!hasWait)return {...base,kind:"unknown",label:"待办状态待核",speech:"上次有待办的窗口已断开，请回 Kilo 核对。"};
   if (!s || s.connection === "offline") return {...base,kind:"offline",label:"尚未连接",speech:"我还没收到这个项目的进度。连接状态在上方。"};
   if (s.connection === "stale") return {...base,kind:"stale",label:"状态待刷新",speech:"信号断了一会儿。我先收起进度，等新回执。"};
   if (s.connection === "waiting") return base;
@@ -46,19 +55,23 @@ function fishReading(s, children) {
   const member = id => ({type:"member", id});
   const team = {type:"team"}, ledger = {type:"workflow"};
   const running = children.filter(x => x.state === "busy").length;
-  const baseLive = {...base,root:root.id,flow:realFlow ? flow.id : "",count:children.length+" 个子会话 · "+running+" 个执行中",target:team};
+  const baseLive = {...base,root:root.id,flow:realFlow ? flow.id : "",count:s.partialTree?"子会话数量待核":children.length+" 个子会话 · "+running+" 个执行中",target:team};
   function read(kind,label,speech,target=team,observed=false) { return {...baseLive,kind,label,speech,target,observed:observed&&realFlow&&flow.state==="running"}; }
   const pending = rows.find(x=>x.state==="approval") || rows.find(x=>x.state==="question");
   if (pending) return read("ask",pending.state==="approval"?"等你批准":"等你答复","这一步要你决定。点开定位会话，再回 Kilo 处理。",member(pending.id));
+  if (s.partialTree&&(s.roots||[]).some(r=>r.id===root.id&&r.attention>0))
+    return read("ask","还有待办","子会话列表正在同步，请先回 Kilo 核对待办。");
+  if(hasWait&&!s.watch)return catalogueAsk;
   const issue = recentIssues(s,children)[0];
   if (issue) {
     const isTask = issue.type === "member";
     const pending=isTask&&issue.eventAt&&!issue.stableTurn;
-    return {...read("issue",pending?"收到错误事件":isTask?"新问题":"验收有新问题",pending?"Kilo 刚报告错误。对应的助手记录仍在更新。":"点开可看这次记录，也可点「收起这条提醒」。",isTask?member(issue.id):ledger),notice:issue.key,stableTurn:issue.stableTurn};
+    return {...read("issue",pending?"收到错误事件":isTask?"新问题":"验收有新问题",pending?"Kilo 刚报告错误。对应的助手记录仍在更新。":"点开可看这次记录，也可点「收起这条提醒」。",isTask?member(issue.id):ledger),notice:s.notices?.[issue.key]||issue.key,stableTurn:issue.stableTurn};
   }
+  if (s.partialTree) return read("unknown","正在同步","有活动子会话还没列出来，等下一次更新。");
   const retry = rows.find(x=>x.state==="retry");
   if (retry) return read("retry","正在重试","Kilo 正在重试。这项结果还没定。",member(retry.id),true);
-  if (rows.some(x=>!["busy","finished","idle","waiting","failed","incomplete"].includes(x.state))) return read("unknown","状态待核对","有一项状态暂时读不准，先看会话记录。");
+  if (rows.some(x=>!["busy","finished","idle","waiting","failed","incomplete","scheduled","offline"].includes(x.state))) return read("unknown","状态待核对","有一项状态暂时读不准，先看会话记录。");
   const reviewers = tasks.filter(x=>x?.agent==="teamagent-review");
   const finishedIds = new Set(children.filter(x=>x.state==="finished").map(x=>x.id));
   const audited = realFlow && s.compatibility?.status==="available" && flow.state==="passed" && flow.auditStatus==="复核通过" &&
@@ -67,10 +80,14 @@ function fishReading(s, children) {
     tasks.some(x=>Array.isArray(x.evidence) && x.evidence.some(f=>typeof f?.path==="string" && f.path.length && /^[a-f0-9]{64}$/i.test(f.sha256||"")));
   const finished = root.state==="finished" && children.length>0 && children.every(x=>x.state==="finished");
   if (audited && finished) return read("verified","工作流复核通过","这次文件有验收记录，复核也通过了。点开就能查依据。",ledger);
-  if (root.state==="finished" && !children.length) return read("solo","主控已结束","这轮还没有观察到真实子会话。",realFlow?ledger:team);
+  if (root.state==="finished" && !children.length && s.noDispatch!==false) return read("solo","主控已结束","这轮还没有观察到真实子会话。",realFlow?ledger:team);
   const review = children.find(x=>x.role==="review" && x.state==="busy");
   if (review) return read("review","正在复核","点点在核对交付。先等复核回执。",member(review.id),true);
   if (root.state==="busy" || running) return read("work","小队在忙",running?"小队正在分头工作。点开就能看谁在做什么。":"主控正在处理；收到子会话时这里会更新。",team,true);
+  const paused=rows.find(x=>x.state==="offline")||rows.find(x=>x.state==="scheduled");
+  if (paused) return paused.state==="offline" ?
+    read("idle","会话离线","这条会话暂时离线。协作舱还连着，点开可看详情。",member(paused.id)) :
+    read("idle","已定时","已安排定时执行。等 Kilo 报告开工，我再更新进度。",member(paused.id));
   if (root.state==="finished" || root.state==="failed") return read("ended","会话已结束","这一轮会话的结果已保留。",realFlow?ledger:team);
   return read("idle","等待进展","盯着这儿就交给我。需要你决定时，我会举牌。");
 }

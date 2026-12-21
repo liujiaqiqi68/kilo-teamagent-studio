@@ -9,12 +9,12 @@ function priorChoices(pair,old,info){
     const previousRoute=g==="review"?reviewRoute(old):old?.[g];
     if(pair[g]!==previousRoute||!own(old?.effort,g))continue;
     const v=old.effort[g],m=info[g];
-    if(v===null||!(m?.live||m?.variants?.length)||m.variants.includes(v))keep[g]=v;
+    if(v===null||!m?.variants?.length||m.variants.includes(v))keep[g]=v;
   }
   return keep;
 }
 function highest(variants=[],levels={}){
-  const rank=["max","maximum","ultra","xhigh","extra-high","extra_high","high","medium","standard","low","minimal"];
+  const rank=["ultra","max","maximum","xhigh","extra-high","extra_high","high","medium","standard","low","minimal"];
   const scored=variants.map(key=>({key,score:rank.indexOf(String(Object.hasOwn(levels,key)?levels[key]:key).toLowerCase())}));
   const sorted=scored.filter(v=>v.score>=0).sort((a,b)=>a.score-b.score);
   if(!sorted.length)return variants.length===1?variants[0]:null;

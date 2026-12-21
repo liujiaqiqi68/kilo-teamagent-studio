@@ -18,15 +18,33 @@ async function child(ext,box,session,mode){
     checks:[{path:name+".json",pointer:"/count",equals:7,fresh:true}]
   }))};
   const marker=path.join(box,"pause");
+  if(mode.startsWith("solo"))plan.tasks.pop();
+  let ready=false;
+  const strict=["check-routing","change-routing"].includes(mode);
+  if(strict){
+    plan.requireDifferentReview=true;
+    plan.tasks[1]={id:"B",agent:"teamagent-review",prompt:"check",dependsOn:["A"]};
+  }
   const adapter={
-    async create(t){
+    prepare:async()=>{if(mode.endsWith("-deny"))throw Error("policy unavailable");ready=true},
+    tracksSubmission:true,
+    leadTurnVerified:true,leadRoute:"demo/lead",
+    expectedRoute:t=>strict&&(mode==="change-routing"||t.id==="B")?"demo/audit":"test/worker",
+    async create(t,key,active,begin){
+      assert(ready);
+      if((mode==="solo"||mode==="last"&&t.id==="B")){fs.writeFileSync(marker,"pre-create");await new Promise(()=>{})}
+      if((mode==="pre-create"||mode==="check-routing")&&t.id==="A"){fs.writeFileSync(marker,"pre-create");await new Promise(()=>{})}
+      begin();
       fs.appendFileSync(path.join(box,"sent"),t.id+"\n");
       if(mode==="before-id" && t.id==="A"){
         fs.writeFileSync(marker,"before-id");await new Promise(()=>{});
       }
       return ref[t.id];
     },
-    async prompt(id,t){
+    async prompt(id,t,message,ticket,active,begin){
+      if(mode==="checking"&&t.id==="A"){fs.writeFileSync(marker,message);await new Promise(()=>{})}
+      if(mode==="empty"&&t.id==="A")assert.equal(message,fs.readFileSync(marker,"utf8"));
+      begin();
       fs.writeFileSync(path.join(root,t.id+".json"),'{"count":7}');
       if(mode==="after-send" && t.id==="A"){
         fs.writeFileSync(marker,id);await new Promise(()=>{});
@@ -35,6 +53,7 @@ async function child(ext,box,session,mode){
     },
     async lookup(id){
       assert.equal(id,ref.A);
+      if(mode==="empty")return {state:"empty"};
       return mode==="confirm"?{state:"finished",route:"test/worker",completedAt:Date.now()}:{state:"unknown"};
     },
     async abort(){}
@@ -45,7 +64,7 @@ async function child(ext,box,session,mode){
 async function run(){
   if(process.argv[2]==="child")return child(...process.argv.slice(3));
   const ext=lab.source(process.argv[2]||path.join(__dirname,"../extension"));
-  for(const mode of ["before-id","after-send"]){
+  for(const mode of ["pre-create","before-id","checking","after-send","check-routing","solo","last"]){
     const box=lab.scratch("team-crash-");fs.mkdirSync(path.join(box,"project"));
     const session="ses_"+randomUUID();
     function start(mode){
@@ -64,6 +83,22 @@ async function run(){
       const result=await start(kind).done;assert.equal(result.code,0,result.err);
       return JSON.parse(result.out);
     };
+    if(mode==="solo"||mode==="last"){
+      assert.equal((await read(mode+"-deny")).state,"blocked");
+      const log=path.join(box,"sent");
+      assert.equal(fs.existsSync(log)?fs.readFileSync(log,"utf8"):"",mode==="solo"?"":"A\n");
+      assert.equal((await read(mode+"-ok")).state,"passed");
+      assert.equal(fs.readFileSync(log,"utf8"),mode==="solo"?"A\n":"A\nB\n");continue;
+    }
+    if(mode==="check-routing"){
+      const result=await read("change-routing");
+      assert.equal(result.state,"blocked");assert.equal(result.dispatches,0);
+      assert(!fs.existsSync(path.join(box,"sent")));assert(!fs.existsSync(path.join(box,"project","A.json")));continue;
+    }
+    if(mode==="checking"||mode==="pre-create"){
+      const resumed=await read(mode==="checking"?"empty":"fresh");assert.equal(resumed.state,"passed");assert.equal(resumed.dispatches,2);
+      assert.equal(fs.readFileSync(path.join(box,"sent"),"utf8"),"A\nB\n");continue;
+    }
     const observed=await read("unconfirmed");
     assert.equal(observed.state,"uncertain");
     assert.equal(fs.readFileSync(path.join(box,"sent"),"utf8"),"A\n");
@@ -76,7 +111,7 @@ async function run(){
       assert.equal(fs.readFileSync(path.join(box,"sent"),"utf8"),"A\n");
     }
   }
-  console.log(JSON.stringify({status:"PASS",processes_killed_at_two_durable_boundaries:true,
+  console.log(JSON.stringify({status:"PASS",processes_killed_at_four_durable_boundaries:true,
     missing_child_id_no_replay:true,original_child_receipt_resumed_downstream:true,adapter:"synthetic"}));
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

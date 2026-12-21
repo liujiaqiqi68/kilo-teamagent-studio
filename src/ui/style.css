@@ -44,6 +44,8 @@
 #workflowTasks {list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;margin:10px 0 0;padding:0}
 #workflowTasks li {border-left:2px solid #426579;padding:2px 10px;min-width:0}
 #workflowTasks p,#workflowTasks small {display:block;margin-top:4px;line-height:1.4}
+#workflowTasks p,#workflowOverview {overflow-wrap:anywhere}
+#workflowTasks .routeNote {color:#ffce85;font-weight:600}
 .workflowLine {display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
 .workflowState {color:#a8cae5}.workflowState[data-state=passed] {color:#a4edc3}
 .workflowState[data-state=failed],.workflowState[data-state=blocked],.workflowState[data-state=uncertain] {color:#ffd398}
@@ -72,3 +74,23 @@
 .profileRoutes dt {color:#a7becf;font-size:11px}
 .profileRoutes dd {margin:4px 0 0;color:#e1edf2;font-size:12px}
 @media(max-width:780px){.countFoot{margin:-5px 0 12px;justify-content:flex-start}}
+
+.swarm{margin:0 0 14px;border:1px solid #35516b;border-radius:14px;background:linear-gradient(110deg,#11283c,#141f38 72%);overflow:hidden;min-width:0}
+.swarm button{color:#e7f6ff;font:inherit;cursor:pointer}
+.swarm .swarmTop{width:100%;height:auto;display:flex;align-items:center;gap:10px;padding:12px 15px;border:0;background:transparent;text-align:left;white-space:normal;font-size:14px;min-width:0}
+.swarmTop:hover{background:#223652}.swarmIcon{display:inline-grid;place-items:center;position:relative;background:#79e4d4;color:#113042;border-radius:7px;width:24px;height:19px;letter-spacing:1px;font-weight:900}
+.swarmIcon:after{content:"";position:absolute;bottom:-3px;left:5px;border-top:5px solid #79e4d4;border-right:5px solid transparent}
+#swarmHint{margin-left:auto;color:#9ed5e3;font-size:12px}.chevron{color:#91b8d3}.swarmTop[aria-expanded=true] .chevron{transform:rotate(180deg)}
+#swarmFeed{padding:0 14px 12px}.swarmTabs{display:flex;gap:6px;flex-wrap:wrap;font-size:12px}
+.swarmTabs button{background:#15223b;border:1px solid #405674;border-radius:20px;padding:5px 12px;height:auto;white-space:normal}
+.swarmTabs button[aria-pressed=true]{background:#a4f1e4;color:#0e2739;border-color:#a4f1e4;font-weight:700}
+.swarmInfo,.swarmHelp{color:#afc6dc;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.swarmInfo{margin:10px 0 6px}#swarmList{list-style:none;max-height:min(360px,48vh);overflow:auto;margin:0;padding:0;scrollbar-width:thin}
+#swarmList li{padding:10px 4px;border-top:1px solid #33475f;overflow-wrap:anywhere}
+.swarmMeta{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:12px;color:#cbe5f6}
+.swarmMeta b{min-width:0}.swarmMeta span{background:#213d59;color:#b0dbff;padding:2px 7px;border-radius:6px;font-weight:650}
+.swarmMeta span[data-tone=focus]{color:#ffdaa0;background:#493829}.swarmMeta span[data-tone=ok]{color:#a5f8de;background:#19433f}
+.swarmMeta time{font-variant-numeric:tabular-nums;margin-left:auto;color:#a7bdd8}
+#swarmList p{font-size:13px;line-height:1.65;margin:5px 0 0;color:#f3f7ff;user-select:text;white-space:pre-wrap;unicode-bidi:plaintext}
+.swarmHelp summary{cursor:pointer;color:#91dfef;margin-top:8px}.swarmPrompt{border-left:2px solid #76dbcf;padding-left:10px;user-select:all}
+@media(max-width:480px){.swarm .swarmTop{padding:11px 9px;font-size:13px;gap:7px}#swarmFeed{padding:0 9px 9px}.swarmTabs button{padding:5px 8px}.swarmTabs{gap:4px}#swarmHint{font-size:11px}}
